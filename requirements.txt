@@ -1,0 +1,6 @@
+PyQt5==5.15.11
+PyQt5-Qt5==5.15.2
+Pillow>=10.4,<13
+pywin32>=306; sys_platform == 'win32'
+edge-tts>=7.2.4,<8
+av>=14,<19
