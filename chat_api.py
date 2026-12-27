@@ -85,9 +85,9 @@ def current():
 
 def direct_scope(owner,config):
     provider=owner.bank.provider
-    if config is None:
-        config=Profile('chat',f'http://127.0.0.1:{owner.port}/v1',owner.model)
-    values=[config.mode,config.url,config.model,config.keyed,provider.LABEL,provider.selected()]
+    values=([config.mode,config.url,config.model,config.keyed] if config else
+            ['chat',f'http://127.0.0.1:{owner.port}/v1/chat/completions',owner.model,False])
+    values.extend([provider.LABEL,provider.selected()])
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
@@ -141,7 +141,7 @@ def respond(config,text,history,persona=None,*,writing=False):
     finally:conn.close()
 
 
-def confirm(owner,config,text,history,persona=None):
+def confirm(owner,config,text,history,persona=None,*,conversation=False):
     box=QMessageBox(owner);box.setTextFormat(Qt.PlainText);box.setWindowTitle('确认本次对话')
     box.setText(f'发送至 {urlsplit(config.url).netloc} · {config.model}？')
     extra=''
@@ -150,7 +150,18 @@ def confirm(owner,config,text,history,persona=None):
     box.setInformativeText(f'本次可能按量计费。附带最近 {len(history)} 轮，不发送记忆卡、通知或触摸记录。\n\n{extra}{text}')
     if history:box.setDetailedText('\n\n'.join(f'你：{q}\n回复：{a}' for q,a in history))
     yes=box.addButton('发送一次',QMessageBox.AcceptRole);no=box.addButton('取消',QMessageBox.RejectRole)
-    box.setDefaultButton(no);box.setEscapeButton(no);box.exec_();return box.clickedButton()==yes
+    if conversation:
+        scope=direct_scope(owner,config);provider=owner.bank.provider
+        remember=QCheckBox('记住此选择，以后对话不再询问')
+        box.setCheckBox(remember)
+        remember.toggled.connect(lambda enabled:yes.setText('保存并发送' if enabled else '发送一次'))
+        if provider.selected():
+            remember.setText('本接口对话和回复朗读不再询问（'+provider.LABEL+'）')
+    box.setDefaultButton(no);box.setEscapeButton(no);box.exec_()
+    if box.clickedButton()!=yes:return False
+    if conversation and remember.isChecked() and scope==direct_scope(owner,config):
+        p=prefs();p.setValue('directScope',scope);p.sync()
+    return True
 
 
 class Settings(QDialog):
@@ -177,7 +188,7 @@ class Settings(QDialog):
         note('服务地址 · Base URL');self.base=add(QLineEdit());self.base.setPlaceholderText('https://服务域名/v1 或完整接口地址')
         note('模型 ID');self.model=add(QLineEdit());self.model.setPlaceholderText('请填写服务商提供的模型名')
         note('对话 API Key');self.key=add(QLineEdit());self.key.setEchoMode(QLineEdit.Password);self.key.setMaxLength(1000)
-        self.direct=QCheckBox('发送对话和朗读回复时不再确认');self.direct.setMinimumHeight(36);layout.addWidget(self.direct)
+        self.direct=QCheckBox('发送对话和朗读回复时不再确认（保存后生效）');self.direct.setMinimumHeight(36);layout.addWidget(self.direct)
         note('对话会带上人设和最近对话，服务商可能计费。启用在线语音时，回复会发给当前语音服务。更换接口、模型或音色后需重新勾选。','muted')
         self.hint=note('','muted');self.hint.setMinimumHeight(40)
         foot=QHBoxLayout();layout.addLayout(foot);foot.addStretch()

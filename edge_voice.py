@@ -43,21 +43,51 @@ def decode(raw):
     return buf.getvalue()
 
 
-def synthesize(text,ref):
+def _request(text,ref,emit=None):
     if ref not in VOICES or not isinstance(text,str) or not 1<=len(text.strip())<=600 or SENSITIVE.search(text):
         raise ValueError('音色无效或文本包含敏感信息，未发送。')
     try:
         import edge_tts,av
     except ImportError:raise RuntimeError('请在当前环境安装 edge-tts 和 av，然后重试。') from None
     async def fetch():
-        raw=bytearray()
+        raw=bytearray();received=0;produced=0
+        if emit:
+            decoder=av.CodecContext.create('mp3','r')
+            sampler=av.AudioResampler(format='s16',layout='mono',rate=16000)
+        def convert(frame):
+            nonlocal produced
+            for sound in sampler.resample(frame):
+                pcm=bytes(sound.planes[0])[:sound.samples*2];produced+=len(pcm)
+                if produced>4000000:raise ValueError('音频过长')
+                if emit(pcm) is False:return False
+            return True
         async for event in edge_tts.Communicate(text.strip(),ref,receive_timeout=AUDIO_TIMEOUT).stream():
-            if event['type']=='audio':raw.extend(event['data'])
-            if len(raw)>2500000:raise ValueError('音频过长')
-        return raw
-    try:return decode(asyncio.run(asyncio.wait_for(fetch(),timeout=AUDIO_TIMEOUT)))
+            if event['type']!='audio':continue
+            block=event['data'];received+=len(block)
+            if received>2500000:raise ValueError('音频过长')
+            if not emit:raw.extend(block);continue
+            for packet in decoder.parse(block):
+                for frame in decoder.decode(packet):
+                    if not convert(frame):return
+        if not emit:return raw
+        for packet in decoder.parse(None):
+            for frame in decoder.decode(packet):
+                if not convert(frame):return
+        for frame in decoder.decode(None):
+            if not convert(frame):return
+        convert(None)
+        if produced<1600:raise ValueError('音频为空')
+    try:
+        result=asyncio.run(asyncio.wait_for(fetch(),timeout=AUDIO_TIMEOUT))
+        if not emit:return decode(result)
     except asyncio.TimeoutError:raise RuntimeError(TIMEOUT_MESSAGE) from None
     except Exception:raise RuntimeError('微软在线语音不可用，已保留文字。') from None
+
+
+def synthesize(text,ref):return _request(text,ref)
+
+
+def stream_pcm(text,ref,emit):_request(text,ref,emit)
 
 
 class Settings(QDialog):

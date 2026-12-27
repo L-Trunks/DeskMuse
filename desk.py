@@ -12,6 +12,9 @@ import edge_voice as speech
 from notice_ui import Mailbox, theme
 from activity import Activity
 from faces import gesture
+from lip_rig import LipRig,EyeRig,SpeechMotion
+from mesh3d import Surface
+from pet import Frame
 from keylight import Lights
 from companion import Companion
 from hands import Hands, desktop_position
@@ -47,19 +50,21 @@ class Actor:
         self.raw=QImage(str(portrait_path(info))).convertToFormat(QImage.Format_ARGB32_Premultiplied)
         if self.raw.width()!=864 or self.raw.height()!=1536:raise ValueError('角色素材不完整')
         self.cache={}
+        self.lids=EyeRig(info,ART/'rig')
+        self.lips=LipRig(info,self.raw);self.model=Surface.portrait(info)
         self.small=None
         self.accent=QColor({'绯月':'#e65c7d','霓可':'#24b5bd','闻溪':'#b47e4e','千绫':'#e58948','青萝':'#397766','夜蔷':'#9c2f50'}[info['name']])
 
-    def pose(self, blink, opening, gaze, mood):
-        key = (round(blink * 10), round(opening * 12), round(gaze * 5), mood)
+    def pose(self, blink, opening, gaze, mood, rounded=0.,vertical=0.,spread=0.,speaking=False):
+        key = (round(blink*22),round(opening*24),round(gaze*7),mood,round(rounded*7),round(vertical*3),round(spread*5),speaking)
         if key in self.cache:
             return self.cache[key]
-        if key[:3] == (0, 0, 0) and mood == '平静':
+        if key[:3] == (0, 0, 0) and not key[5] and mood == '平静':
             return self.raw
         img = self.raw.copy()
         p = QPainter(img)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        self.features(p, blink, opening, gaze, 0, mood)
+        self.features(p,blink,opening,gaze,vertical,mood,rounded,spread,speaking)
         p.end()
         if len(self.cache) >= 3:
             self.cache.clear()
@@ -67,80 +72,32 @@ class Actor:
         return img
 
 
-    def features(self, p, blink, opening, gaze, vertical, mood):
+    def features(self,p,blink,opening,gaze,vertical,mood,rounded=0.,spread=0.,speaking=False):
         blink = max(
             blink,
             {'开心': 0.12, '得意': 0.22, '担心': 0.08, '害羞': 0.17, '困倦': 1, '犯困': 0.58, '专注': 0.17}.get(mood, 0),
         )
         for i, (x, y, w, h) in enumerate(self.info['eyes']):
-            shut = blink
+            shut = max(blink,.115*opening)
             p.save()
             p.translate(x, y)
             p.rotate(self.info['angle'])
-            if mood in ('害羞', '开心', '眨眼', '笑弯眼', '浅笑', '好奇'):
+            if opening>.03 or mood in ('害羞', '开心', '眨眼', '笑弯眼', '浅笑', '好奇'):
                 cx, cy = (1 if i else -1) * w * 0.45, h + 23
                 blush = QRadialGradient(cx, cy, w * 1.25)
-                blush.setColorAt(0, QColor(253, 68, 105, 125 if mood == '害羞' else 65))
+                blush.setColorAt(0, QColor(253, 68, 105, 125 if mood=='害羞' else round((42 if mood!='平静' else 0)+36*opening)))
                 blush.setColorAt(1, QColor(245, 91, 115, 0))
                 p.setPen(Qt.NoPen)
                 p.setBrush(blush)
                 p.drawEllipse(QRectF(cx - w * 1.3, cy - 22, w * 2.6, 44))
-            if max(abs(gaze), abs(vertical)) > 0.04 and shut < 0.92:
-                iris = QPainterPath()
-                iris.addEllipse(QRectF(-h * 0.93, -h * 0.62, h * 1.86, h * 1.28))
-                p.save()
-                p.setClipPath(iris)
-                p.rotate(-self.info['angle'])
-                p.translate(-x + gaze * 5, -y + vertical * 3)
-                p.drawImage(0, 0, self.raw)
-                p.restore()
-            if shut > 0.04:
-                skin = self.raw.pixelColor(x, y + h + 9)
-                curve = QPainterPath()
-                curve.moveTo(-w - 3, -1)
-                curve.cubicTo(-w * 0.85, -h * 1.65, w * 0.9, -h * 1.55, w + 3, -1)
-                edge = -h * 1.3 + h * 2.47 * shut
-                curve.cubicTo(w * 0.7, edge, -w * 0.65, edge, -w - 3, -1)
-                grad = QLinearGradient(0, -h, 0, h)
-                grad.setColorAt(0, skin.darker(110))
-                grad.setColorAt(1, skin)
-                p.fillPath(curve, grad)
-                lid = QPainterPath()
-                lid.moveTo(-w - 3, -1)
-                lid.cubicTo(-w * 0.65, edge, w * 0.7, edge, w + 3, -1)
-                if mood in ('笑弯眼','开心','害羞') and shut>.8:
-                    lid=QPainterPath(QPointF(-w, h*.29))
-                    lid.quadTo(0,-h*1.1,w,h*.29)
-                p.setPen(QPen(QColor('#432332'), 5, Qt.SolidLine, Qt.RoundCap))
-                p.drawPath(lid)
             p.restore()
-        x, y, w = self.info['mouth']
-        p.save()
-        p.translate(x, y)
-        p.rotate(self.info['angle'])
-        amt = max({'惊讶':.48,'好奇':.29,'笑弯眼':.74}.get(mood,0) if opening<.035 else 0, min(1, opening))
-        smile = {'浅笑': 3, '笑弯眼': 6, '平静': 0.8, '开心': 4, '得意': 3, '惊讶': 0.2, '担心': -2, '害羞': 5, '眨眼': 4, '专注': -0.8}.get(
-            mood, 0
-        )
-        if amt > 0.035 or mood != '平静':
-            half = w * (0.96 - 0.32 * amt)
-            gap = amt * w * 0.7
-            lip = QPainterPath()
-            lip.moveTo(-half, -smile)
-            lip.quadTo(0, smile - gap * 0.7, half, -smile)
-            lip.quadTo(0, smile + gap * 1.55, -half, -smile)
-            p.setPen(QPen(QColor('#793845'), 1.7))
-            p.setBrush(QColor('#6d283b'))
-            p.drawPath(lip)
-            if gap > 3:
-                p.setClipPath(lip)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor('#ee8c8d'))
-                p.drawEllipse(QRectF(-half * 0.7, gap * 0.31, half * 1.4, gap * 0.68))
-                p.setBrush(QColor('#fff0e4'))
-                p.drawEllipse(QRectF(-half, -gap * 0.71, 2 * half, gap * 0.61))
+            self.lids.draw(p,i,shut,mood in ('笑弯眼','开心','害羞'),gaze,vertical)
+        expression={'惊讶':.45,'好奇':.19,'笑弯眼':.55}.get(mood,0)
+        amount=min(1,opening) if speaking else max(expression,min(1,opening))
+        form={'浅笑':.55,'笑弯眼':1.,'开心':.87,'得意':.65,'担心':-.7,'害羞':.65,'专注':-.3}.get(mood,0.)
+        p.save();p.setCompositionMode(QPainter.CompositionMode_Source)
+        self.lips.draw(p,amount,min(1.,form+.50*spread),max(rounded,.85 if mood=='惊讶' and not speaking else 0.))
         p.restore()
-
 
     def paint_pet(self, p, t, gaze, vertical, opening, frame):
         # Scale once per display size. Only the facial details need full-resolution samples.
@@ -168,23 +125,17 @@ class Actor:
         p.restore()
         draw_cue(p, frame, t, self.accent)
 
-    def paint(self,p,bounds,t,opening=0,gaze=0,mood='平静',age=0):
-        phase=t%3.95;blink=max(0,1-abs(phase-2.14)/.125)
-        blink=max(blink,gesture(mood,age))
-        img=self.pose(blink,opening,gaze,mood)
-        scale=min(bounds.width()/864,bounds.height()/1536)
-        lift=math.sin(2.25*t);tilt=gaze*1.1+{'惊讶':-3.4,'开心':2.5,'担心':-3,'得意':3.5}.get(mood,0)
-        p.save();p.setRenderHint(QPainter.SmoothPixmapTransform);p.translate(bounds.center().x(),bounds.bottom());p.scale(scale,scale)
-        p.scale(1,1+.006*lift);p.translate(-432,-1536)
-        # 在原图坐标中按行变形后统一缩放，避免逐条缩放留下白缝。
-        chin=self.info['mouth'][1]+70
-        bent=QImage(img.size(),img.format());bent.fill(Qt.transparent);warp=QPainter(bent)
-        for top in range(0,1536,8):
-            a=max(0,min(1,(chin+160-top)/300));offset=(chin-top)*math.sin(math.radians(tilt*.62))*a
-            offset+=math.sin(t*1.8+top/240)*5*a
-            warp.drawImage(round(offset),top,img,0,top,864,8)
-        warp.end();p.drawImage(0,0,bent)
-        p.restore()
+    def paint(self,p,bounds,t,opening=0,gaze=0,mood='平静',age=0,rig=None):
+        if rig is None:rig=Rig(clock=t,yaw=.34*gaze,breath=t*1.8)
+        blink=max(rig.blink,gesture(mood,age),.13*rig.expression)
+        img=self.pose(blink,opening,gaze-.35*rig.yaw+rig.glance,mood,rig.rounded,
+                      rig.pitch*.9,rig.spread,rig.speech>.04)
+        if self.model.native:
+            tex=img.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
+            width=min(864,round(bounds.width()*p.device().devicePixelRatioF()*1.12))
+            img=self.model.draw(tex,(width,round(width*1536/864)),rig,Frame(mood))
+        p.save();p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.drawImage(bounds,img);p.restore()
 
 
 def sound_format():
@@ -202,6 +153,7 @@ class Desk(QWidget):
     wardrobe=WARDROBE
     REPLY_GAP=2.4
     done=pyqtSignal(int,str,object)
+    pcm_ready=pyqtSignal(int,bytes)
     quit_requested=pyqtSignal()
     def __init__(self,data,port,model):
         super().__init__(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint)
@@ -270,6 +222,9 @@ class Desk(QWidget):
         tools.addWidget(button('停止',self.stop))
         self.feedback=QLabel();self.feedback.setTextFormat(Qt.PlainText);self.feedback.setObjectName('muted')
         self.feedback.setMaximumWidth(236);tools.addWidget(self.feedback);self.feedback.hide()
+        self.speech_motion=SpeechMotion()
+        self.sink=None;self.written=0;self.streaming=False
+        self.pcm_ready.connect(self.receive_pcm)
         self.done.connect(self.receive);self.choose(0);self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(40)
 
     def show_error(self,message):
@@ -653,7 +608,7 @@ class Desk(QWidget):
                               self.motion(now), self.gaze, self.vertical, self.opening, self.lights, now, self.hands)
         else:
             self.actor.paint(
-                p, QRectF(8, 19, 418, 739), now - self.origin, self.opening, self.gaze, self.mood, now-self.mood_start
+                p, QRectF(8, 19, 418, 739), now - self.origin, self.opening, self.gaze, self.mood, now-self.mood_start,self.rig
             )
         p.end()
 
@@ -1099,7 +1054,13 @@ class Desk(QWidget):
             try:allowed=speech.confirm(self,text,ref)
             finally:self.voice_dialog=False;self.sync_input()
         if allowed and previous==self.generation:
-            self.work('cloud_voice',lambda:speech.synthesize(text,ref))
+            if reply:
+                self.streaming=True;self.pcm=bytearray();self.written=0
+                def emit(pcm):
+                    if previous!=self.generation or not self.streaming:return False
+                    self.pcm_ready.emit(previous,pcm);return True
+                self.work('cloud_voice',lambda:speech.stream_pcm(text,ref,emit))
+            else:self.work('cloud_voice',lambda:speech.synthesize(text,ref))
 
     def audition(self):
         if not speech.selected():
@@ -1136,9 +1097,10 @@ class Desk(QWidget):
         if config:
             if not self.direct_reply and (not config.local or config.keyed):
                 self.voice_dialog=True;self.sync_input()
-                try:allowed=chat_api.confirm(self,config,t,history,context)
+                try:allowed=chat_api.confirm(self,config,t,history,context,conversation=True)
                 finally:self.voice_dialog=False;self.sync_input()
                 if not allowed:return
+                if chat_api.direct_allowed(self,config):self.direct_reply=chat_api.direct_scope(self,config)
             self.work('reply',lambda:chat_api.respond(config,t,history,context))
         else:
             notes=dict(self.notes)
@@ -1147,6 +1109,8 @@ class Desk(QWidget):
         if generation!=self.generation:return
         self.busy=False;self.go.setText('发送');self.record.setText('说话')
         if tag=='cloud_error':
+            if self.streaming:
+                self.streaming=False;self.flush_pcm();self.show_error(data);return
             QMessageBox.warning(self,speech.LABEL,data+'\n没有自动重试。');return
         if tag=='error':self.show_error(data);return
         if tag=='heard':self.text.setText(data);self.send();return
@@ -1154,7 +1118,32 @@ class Desk(QWidget):
             self.history=(self.history+[[self.pending,data['text']]])[-5:];self.select_mood(data['mood']);self.say(data['text'])
             if self.text.text().strip()==self.pending:self.text.clear()
             self.speak_line(data['text'],reply=True)
-        if tag=='cloud_voice':self.play(data)
+        if tag=='cloud_voice':
+            if self.streaming:
+                self.streaming=False;self.flush_pcm()
+            elif data:self.play(data)
+
+    def receive_pcm(self,generation,chunk):
+        if generation!=self.generation or not self.busy or self.pet or self.exiting:return
+        if not self.streaming:return
+        self.pcm.extend(chunk)
+        self.flush_pcm()
+
+    def flush_pcm(self):
+        # Push only on the GUI thread. Keep an initial 160 ms cushion for network jitter.
+        if self.sink is None:
+            if not self.pcm or (self.streaming and len(self.pcm)<5120):return
+            self.audio=QAudioOutput(sound_format());self.audio.setBufferSize(8192)
+            self.sink=self.audio.start()
+            if self.sink is None or self.audio.error()!=QAudio.NoError:
+                self.stop();self.show_error('请检查默认扬声器。');return
+        count=min(len(self.pcm)-self.written,self.audio.bytesFree())&~1
+        if count>0:
+            sent=self.sink.write(bytes(self.pcm[self.written:self.written+count]))
+            if sent<0:
+                self.stop();self.show_error('音频输出中断。');return
+            self.written+=sent
+
     def play(self,data):
         with wave.open(io.BytesIO(data)) as w:self.pcm=w.readframes(w.getnframes())
         self.soundbuf=QBuffer();self.soundbuf.setData(QByteArray(self.pcm));self.soundbuf.open(QIODevice.ReadOnly)
@@ -1167,6 +1156,8 @@ class Desk(QWidget):
         self.cancel_line()
         if self.mail:self.mail.silence()
         self.generation+=1;self.opening=0;self.direct_reply=None
+        self.speech_motion=SpeechMotion()
+        self.sink=None;self.streaming=False;self.written=0
         if self.audio:self.audio.stop();self.audio=None
         if self.mic:self.mic.stop();self.mic=None;self.record.setText('说话')
         self.go.setText('发送');self.record.setText('说话');self.feedback.hide()
@@ -1270,19 +1261,30 @@ class Desk(QWidget):
             goal,up = self.gaze_target(cursor) if self.linked else (0.,0.)
         self.gaze += response * (goal - self.gaze)
         self.vertical += response * (up - self.vertical)
-        v = 0
+        samples=b''
+        if self.sink is not None:self.flush_pcm()
         if self.audio:
-            ix = int(self.audio.processedUSecs() * 0.016) * 2
-            v = voice.mouth(self.pcm[ix : ix + 1280])
-            if self.audio.state() in (QAudio.IdleState, QAudio.StoppedState):
+            # processedUSecs includes audio already queued to the device.
+            queued=max(0,self.audio.bufferSize()-self.audio.bytesFree())
+            ix=max(0,int(self.audio.processedUSecs()*.016)*2-queued+480)&~1
+            samples=self.pcm[ix:ix+1024]
+            state=self.audio.state()
+            draining=self.sink is not None and (self.streaming or self.written<len(self.pcm))
+            if state==QAudio.StoppedState or state==QAudio.IdleState and not draining:
+                self.sink=None
                 self.audio.stop()
                 self.audio = None
                 self.reaction_audio = None
-        self.opening = 0.38 * self.opening + 0.62 * v
+        speech_pose=self.speech_motion
+        speech_pose.step(samples,dt);self.opening=speech_pose.opening
+        self.rig.spread=speech_pose.spread;self.rig.emphasis=speech_pose.emphasis
+        self.rig.articulate(dt,now,self.hands if self.pet and self.view=='work' else None,self.opening,speech_pose.rounded)
         if not self.audio and not self.busy and self.mood != '平静' and time.monotonic() > self.mood_end:
             self.select_mood('平静')
         self.update()
-        interval = 40
+        interval = 22 if self.audio else 40
+        if not self.pet:
+            self.rig.advance(dt,.38*self.gaze,.28*self.vertical,self.motion(now),0)
         if self.pet:
             frame = self.motion(now)
             moving = self.destination is not None or abs(goal - self.gaze) + abs(up - self.vertical) > 0.025

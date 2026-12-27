@@ -56,7 +56,15 @@ class Face:
             d.rounded_rectangle((x-.46*span,y-.335*span,x+.46*span,y+.31*span),.23*span,255)
         self.lids=mask.filter(ImageFilter.GaussianBlur(.045*span))
         x,y=self.mouth
-        self.lips=oval(self.size,(x-.42*span,y-.23*span,x+.42*span,y+.27*span),.047*span)
+        self.lips=oval(self.size,(x-.37*span,y-.20*span,x+.37*span,y+.23*span),.035*span)
+        # Restore skin beneath the corners before narrowing a painted mouth. This
+        # keeps the resting outline from showing through a round vowel.
+        self.underlip=self.layers[0].copy()
+        radius=max(4,round(.31*span));height=max(2,round(.105*span))
+        top=self.layers[0].crop((x-radius,y-height-1,x+radius,y-height))
+        bottom=self.layers[0].crop((x-radius,y+height,x+radius,y+height+1))
+        for i in range(height*2):
+            self.underlip.paste(Image.blend(top,bottom,(i+.5)/(height*2)),(x-radius,y-height+i))
         self.blush=Image.new('L',self.size);d=ImageDraw.Draw(self.blush)
         for x,y in self.eyes:
             d.ellipse((x-.24*span,y+.20*span,x+.24*span,y+.39*span),135)
@@ -78,7 +86,8 @@ class Face:
         if f.icon=='hold':lid=.94+.06*sin(t*4)
         if m=='困倦':lid=1
         if m=='犯困':lid=.47+.21*cos(rig.clock*2.1)
-        shut=max(rig.blink,lid)
+        speech=rig.speech
+        shut=max(rig.blink,lid,speech*(.065+.06*(1+sin(4.7*rig.clock))))
         if not (shut or smile or opening>.035 or m in ('好奇','惊讶','专注','担心','眨眼')):return source
         span=self.span
         patch=source.crop(self.box)
@@ -110,14 +119,16 @@ class Face:
                 r=max(.65,span*(.034+.014*sin(11*t)))
                 x-=.055*span;y-=.025*span
                 d.ellipse((x-r,y-r,x+r,y+r),fill=(255,250,235,255))
-        if smile or m=='好奇':
+        if smile or m=='好奇' or speech>.08:
             heat={'害羞':1.,'笑弯眼':.71,'开心':.56,'浅笑':.36}.get(m,.23)
             if f.zone:heat*=min(1.,f.touch*1.7)
             if f.icon=='reply':heat*=f.opacity
+            heat=heat if smile or m=='好奇' else 0.
+            heat=min(1.,heat+.20*speech)
             tint=Image.new('RGBa',self.size,(254,92,115,255))
             patch.paste(tint,(0,0),self.blush.point(lambda v:v*heat))
         x,y=self.mouth
-        if m in ('惊讶','好奇','担心') and opening<.1:
+        if m in ('惊讶','好奇','担心') and opening<.1 and speech<=.04:
             if m=='担心':
                 worried=rest.copy()
                 w=max(3,round(.33*span));h=max(3,round(.15*span))
@@ -135,16 +146,27 @@ class Face:
             if f.zone=='eyes':amount=pulse(t,.18,.44,.93,.13)*.47
             if f.zone=='crown':amount=.83*f.touch
             if f.zone=='cheek':amount=.26*f.touch
-            if opening>.035:amount=min(1.,opening)
+            if opening>.035 or speech>.04:amount=min(1.,opening)
             elif amount:amount*=min(1.,t*7)*(.92+.08*sin(9*t))*f.opacity
-            if amount>.01 or m in ('专注','困倦','犯困'):
+            if amount>.01 or speech>.04 or m in ('专注','困倦','犯困'):
                 # Jaw motion uses the painted teeth and lip shading, independent of eye closure.
                 lips=rest.copy()
                 if amount>.06:
                     top=round(y-.17*span);h=round(.42*span)
-                    cut=joy.crop((0,top,2*span,top+h))
-                    height=max(2,round(h*(.19+.81*amount)))
-                    lips.paste(cut.resize((2*span,height),Image.Resampling.LANCZOS),(0,top+(h-height)//2))
+                    rounded=max(0.,min(1.,rig.rounded)) if opening>.035 else 0.
+                    # Use a single projected mouth, not a cross-fade of two sets of lips.
+                    # Keep the jaw contour out of the sampled region even for a narrow vowel.
+                    radius=max(4,round(.33*span))
+                    cut=joy.crop((x-radius,top,x+radius,top+h))
+                    half=max(3,round(radius*(1-.33*rounded+.08*rig.spread)))
+                    if rounded>.10:lips=self.underlip.copy()
+                    height=max(2,round(h*(.18+.72*amount+.09*rounded*amount)))
+                    strip=cut.resize((half*2,height),Image.Resampling.LANCZOS)
+                    z=top+round((h-height)*.44)
+                    edge=max(1,round(span*.027))
+                    mask=Image.new('L',strip.size)
+                    ImageDraw.Draw(mask).rounded_rectangle((edge,0,2*half-edge,height-1),min(half*.6,height*.37),255)
+                    lips.paste(strip,(x-half,z),mask.filter(ImageFilter.GaussianBlur(edge*.72)))
                 patch.paste(lips,(0,0),self.lips)
         # Never mix opaque facial paint into premultiplied edges or transparent hair.
         result=source.copy()

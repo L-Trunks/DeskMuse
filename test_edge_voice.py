@@ -31,6 +31,28 @@ class EdgeVoiceTests(unittest.TestCase):
             self.assertEqual(client.call_count,1)
             self.assertGreaterEqual(client.call_args.kwargs['receive_timeout'],90)
 
+    def test_stream_decodes_before_end_of_response(self):
+        import av,io
+        from array import array
+        self.assertTrue(hasattr(speech,'stream_pcm'))
+        buf=io.BytesIO()
+        with av.open(buf,'w',format='mp3',options={'write_xing':'0','id3v2_version':'0'}) as enc:
+            stream=enc.add_stream('mp3',rate=24000);stream.layout='mono'
+            frame=av.AudioFrame(format='s16',layout='mono',samples=24000);frame.sample_rate=24000
+            frame.planes[0].update(array('h',([1000]*40+[-1000]*40)*300).tobytes())
+            for packet in stream.encode(frame):enc.mux(packet)
+            for packet in stream.encode(None):enc.mux(packet)
+        raw=buf.getvalue();pcm=[];early=[]
+        async def chunks():
+            for i in range(0,len(raw),251):
+                yield {'type':'audio','data':raw[i:i+251]}
+                if pcm and i<len(raw)//2:early.append(i)
+        with patch('edge_tts.Communicate') as client:
+            client.return_value.stream=chunks
+            speech.stream_pcm('你好',next(iter(speech.VOICES)),pcm.append)
+            self.assertEqual(client.call_count,1)
+        self.assertTrue(early);self.assertGreater(len(b''.join(pcm)),30000)
+
     def test_speech_timeout_reaches_interaction_without_raw_error(self):
         w=desk.Desk(None,18081,'test');self.addCleanup(w.exit_app);w.activity.available=False
         with patch.object(speech,'selected',return_value=next(iter(speech.VOICES))),patch('edge_tts.Communicate',side_effect=asyncio.TimeoutError('private fixture')) as client:

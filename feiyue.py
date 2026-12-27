@@ -5,7 +5,7 @@ from math import atan2, cos, degrees, exp, pi, sin, tau
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
-from hands import Table
+from hands import Table, elbow as solve_elbow
 from mesh3d import Surface
 from faces import Face
 from PyQt5.QtCore import QPointF, QRectF, Qt
@@ -51,6 +51,26 @@ class Rig:
     glance: float = 0
     gaze_target: float = 0
 
+    lean: float = 0
+    turn: float = 0
+    left_load: float = 0
+    right_load: float = 0
+    accent: float = 0
+    jaw: float = 0
+    expression: float = 0
+    speech: float = 0
+    rounded: float = 0
+    spread: float = 0
+    emphasis: float = 0
+    fringe: float = 0
+    fringe_speed: float = 0
+    drape: float = 0
+    drape_speed: float = 0
+    swing: float = 0
+    swing_speed: float = 0
+    clavicle: float = 0
+    recoil: float = 0
+    recoil_speed: float = 0
     cloth: float = 0
     velocity: float = 0
 
@@ -66,6 +86,38 @@ class Rig:
         u = max(0.,(t-self.changed)/self.transition)
         amount = u*u*(3-2*u)
         return [(self.outgoing,1-amount),(slot,amount)]
+
+    def articulate(self,dt,now,hands,opening,rounding=0.):
+        dt=max(0.,min(.12,dt))
+        def damp(value,target,rate):return target+(value-target)*exp(-dt*rate)
+        def impact(stroke):
+            age=now-stroke.began
+            if age<0 or age>.34:return 0.
+            return exp(-((age-.12)/.065)**2)-.45*exp(-((age-.048)/.045)**2)
+        left=right=reach=effort=stretch_l=stretch_r=0.
+        if hands:
+            left,right=map(impact,hands.strokes)
+            effort=max(0.,min(1.,1.6-(now-hands.last_beat)*2.4))
+            reach=max(0.,min(1.,(hands.tips[0][0]-100)/100)) if hands.released else 0.
+            # The clavicle starts to rotate on reach, before the finger reaches its cap.
+            def travel(index):
+                stroke=hands.strokes[index];age=now-stroke.began
+                if not 0<=age<.42:return 0.
+                x,y=stroke.target
+                dx=(x-hands.keyboard[index][0])*(1 if index==0 else -1)
+                return max(-1.,min(1.,dx/35+(254-y)/39))*min(1.,(.42-age)/.25)
+            stretch_l,stretch_r=travel(0),travel(1)
+        self.left_load=damp(self.left_load,.70*left+.27*reach*effort+.38*stretch_l,21)
+        self.right_load=damp(self.right_load,.70*right+.38*stretch_r,21)
+        self.clavicle=damp(self.clavicle,(stretch_l-stretch_r)*.58+.27*(left-right),13)
+        pressure=(left+right)*.28+.24*(stretch_l+stretch_r)
+        self.lean=damp(self.lean,effort*(.48+.30*reach)+pressure,7.6 if effort else 4.8)
+        self.turn=damp(self.turn,.24*effort*reach+.37*(self.left_load-self.right_load)+self.clavicle*.60,9.2)
+        self.jaw=damp(self.jaw,opening,24)
+        self.rounded=damp(self.rounded,rounding,19)
+        self.speech=damp(self.speech,min(1.,opening*1.65),9 if opening>self.speech else 4)
+        self.expression=damp(self.expression,min(1.,self.speech*.44+self.emphasis*.83+max(0.,opening-self.speech)*.55),12)
+        self.accent=damp(self.accent,.32*self.lean+.32*(left+right)+self.speech*(.28*sin(4.1*self.clock)+.21*sin(2.4*self.clock))+.42*self.emphasis+.38*(self.jaw-self.speech),9)
 
     def pull(self, pixels):
         self.velocity = min(9,max(-9,self.velocity-pixels*.24))
@@ -96,7 +148,11 @@ class Rig:
         self.glance = smooth(self.glance, self.gaze_target if not f.icon else 0, 16)
         self.breath += dt*(1.31 if f.icon=='sleep' else 1.73+.21*sin(self.clock*.82)+.26*self.walking)
         self.yaw,self.yaw_speed = spring(self.yaw,self.yaw_speed,gaze*(1-f.down),12,.83)
+        self.fringe,self.fringe_speed=spring(self.fringe,self.fringe_speed,self.yaw,16,.76)
         self.hair,self.hair_speed = spring(self.hair,self.hair_speed,self.yaw,9,.58)
+        self.swing,self.swing_speed=spring(self.swing,self.swing_speed,self.hair+.15*self.turn,6.8,.61)
+        self.drape,self.drape_speed=spring(self.drape,self.drape_speed,self.turn+.26*self.lean,10,.64)
+        self.recoil,self.recoil_speed=spring(self.recoil,self.recoil_speed,self.lean+.22*self.accent,12,.72)
         self.cloth,self.velocity = spring(self.cloth,self.velocity,0,10,.43)
         self.pitch = smooth(self.pitch, vertical*(1-f.down)+f.down, 6)
         self.walking = smooth(self.walking, float(distance > 0), 20)
@@ -162,6 +218,18 @@ class Puppet:
             with Image.open(ART.parent/'desk'/f"{info['id']}-{name}.png") as texture:
                 return texture.convert('RGBa')
         self.plate = load('body')
+        # The painted chair stops behind the resting forearm. Continue its edge
+        # behind the elbow when the hand crosses the desk, without moving the chair.
+        self.chair=None
+        if info['id'] in ('13','02','09','05','06','18'):
+            left=self.plate.crop((0,234,440,235)).getbbox()[0]
+            strip=self.plate.crop((left,232,left+10,249)).resize((10,71),Image.Resampling.BILINEAR)
+            backing=Image.new('RGBa',(72,71))
+            for row in range(71):
+                start=round(14*(row/70)**2)
+                backing.paste(strip.crop((0,row,10,row+1)),(start,row))
+                backing.paste(strip.crop((7,row,9,row+1)).resize((62-start,1)),(start+10,row))
+            self.chair=(left,QImage(backing.tobytes(),72,71,288,QImage.Format_RGBA8888_Premultiplied).copy())
         self.models = {slot:Surface(info['id'],slot,image.size) for slot,image in
                        ((0,self.images[0]),(9,self.plate),(10,self.images[10]))}
         self.arms = [load('grip'), load('typing')]
@@ -283,25 +351,32 @@ class Puppet:
         wrist=piece(cut,(0,0,94,69),12)
         return upper,sleeve,wrist,elbow,width
 
-    def _typing_arm(self,p,x,y,output):
+    def _typing_arm(self,p,x,y,output,rig=None):
         if not hasattr(self,'typing_layers'):self.typing_layers=self._typing_layers()
         upper,sleeve,wrist,elbow,width=self.typing_layers
         p.save();p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.scale(output[0]/440,output[1]/420)
         x*=440/310;y*=420/300
         reach=max(0,min(1,(x-elbow)/125))
-        # Slide the elbow inward on a long reach to share motion with the upper arm.
-        shift=reach*min(32,158-elbow)
-        p.save();p.translate(0,226);p.shear(shift/68,0)
+        shoulder_x=(rig.turn*3.2+rig.lean*1.9) if rig else 0
+        shoulder_y=(rig.lean*1.6+rig.left_load*2.9) if rig else 0
+        wx,wy=x-12-13*reach,y-31
+        # The palm stays on the key. Project the 3-D elbow, then constrain its
+        # screen travel to the overlap permitted by this costume's painted sleeve.
+        pole=solve_elbow((elbow+14+shoulder_x,213+shoulder_y,0),(wx,wy,72),-1)
+        travel=.57 if self.info['id']=='18' else .66
+        shift=max(-25,min(52,(pole[0]-elbow)*travel))+shoulder_x*.35
+        ey=294+max(-9,min(12,(pole[1]-301)*.56))
+        p.save();p.translate(shoulder_x,226+shoulder_y)
+        p.scale(1,(ey-226-shoulder_y)/68);p.shear((shift-shoulder_x)/68,0)
         p.drawImage(0,-16,upper);p.restore()
         elbow+=shift
-        wx,wy=x-12-13*reach,y-31
-        dx,dy=wx-elbow,wy-294
-        p.save();p.translate(elbow,294);p.rotate(degrees(atan2(-dx,dy)))
+        dx,dy=wx-elbow,wy-ey
+        p.save();p.translate(elbow,ey);p.rotate(degrees(atan2(-dx,dy)))
         length=(dx*dx+dy*dy)**.5
         p.drawImage(QRectF(-width*.5,-15,width,length+24),sleeve)
         p.restore()
-        p.translate(x,y);p.rotate(-13*reach)
+        p.translate(x,y);p.rotate(max(-13.,min(6.,-degrees(atan2(dx,max(1.,dy)))*.155)))
         p.drawImage(-54,-55,wrist)
         p.restore()
 
@@ -324,6 +399,10 @@ class Puppet:
         edge=round(oh*219/300)
         painter.setCompositionMode(QPainter.CompositionMode_Clear)
         painter.fillRect(0,edge,ow,oh-edge,Qt.transparent)
+        if self.chair:
+            left,backing=self.chair
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
+            painter.drawImage(QRectF(left*ow/w,234*oh/h,72*ow/w,71*oh/h),backing)
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         for index,name in enumerate(('mouse','tip')):
             x,y=rig.contacts[index]
@@ -331,7 +410,7 @@ class Puppet:
                 y-=frame.touch*(8 if frame.zone=='arm' else 13)
                 x+=frame.side*frame.touch*3
             if index==0 and rig.released:
-                self._typing_arm(painter,x,y,output)
+                self._typing_arm(painter,x,y,output,rig)
                 continue
             point=self.work[name]
             dx=w*(x/310-point[0]/750)
@@ -348,7 +427,12 @@ class Puppet:
                 v=(top+row)*h/oh
                 u=min(1,max(0,(v-start)/(end-start)))
                 mix=u*u*(3-2*u)
-                return left*w/ow-dx*mix,right*w/ow-dx*mix,v-dy*mix
+                side=-1 if index==0 else 1
+                load=rig.left_load if index==0 else rig.right_load
+                upper=max(0.,min(1.,(293-v)/67))
+                dx2=(rig.turn*3.2-side*rig.lean*1.9)*upper
+                dy2=(rig.lean*1.6+load*2.9)*upper
+                return left*w/ow-dx*mix-dx2,right*w/ow-dx*mix-dx2,v-dy*mix-dy2
             previous=band(0)
             for row in range(0,oh-top,5):
                 bottom=min(row+5,oh-top)
@@ -548,9 +632,20 @@ class Puppet:
             p.scale(220/310,220/300)
             if hands is not None:
                 self.table.desk(p,hands)
+                if lights and lights.enabled:lights.draw(p,self.info['id'],now)
             p.drawImage(QRectF(0,0,310,300),frame)
             if hands is not None:
-                self.table.accents(p,hands,lights,now)
+                self.table.accents(p,hands,None,now)
+                # Let the key light tint fingertips without drawing solid caps over the hand.
+                if lights and lights.enabled and lights.active:
+                    p.setPen(Qt.NoPen)
+                    for key in lights.active:
+                        center=lights.rect(self.info['id'],key).center()
+                        glow=QRadialGradient(center,11)
+                        glow.setColorAt(0,QColor(35,253,255,216))
+                        glow.setColorAt(.46,QColor(0,233,255,162))
+                        glow.setColorAt(1,QColor(12,187,255,0))
+                        p.setOpacity(lights.level(key,now));p.setBrush(glow);p.drawEllipse(center,11,8)
             p.restore()
             return
         heights = {7:139,8:195,6:238,16:169,17:36}
