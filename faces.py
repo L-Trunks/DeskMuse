@@ -69,6 +69,11 @@ class Face:
         for x,y in self.eyes:
             d.ellipse((x-.24*span,y+.20*span,x+.24*span,y+.39*span),135)
         self.blush=self.blush.filter(ImageFilter.GaussianBlur(span*.092))
+        circles=Image.new('L',self.size);d=ImageDraw.Draw(circles)
+        for x,y in self.eyes:
+            d.ellipse((x-.34*span,y+.04*span,x+.34*span,y+.325*span),162)
+            d.ellipse((x-.40*span,y-.20*span,x+.40*span,y+.15*span),0)
+        self.circles=circles.filter(ImageFilter.GaussianBlur(span*.067))
 
     def paint(self,source,rig,f,opening):
         t,m=f.age,f.mood
@@ -88,7 +93,9 @@ class Face:
         if m=='犯困':lid=.47+.21*cos(rig.clock*2.1)
         speech=rig.speech
         shut=max(rig.blink,lid,speech*(.065+.06*(1+sin(4.7*rig.clock))))
-        if not (shut or smile or opening>.035 or m in ('好奇','惊讶','专注','担心','眨眼')):return source
+        tired=rig.fatigue*(.40 if f.zone or smile else 1.)
+        shut=max(shut,.43*tired+.14*rig.grump)
+        if not (tired or shut or smile or opening>.035 or m in ('好奇','惊讶','专注','担心','眨眼')):return source
         span=self.span
         patch=source.crop(self.box)
         alpha=patch.getchannel('a')
@@ -127,7 +134,12 @@ class Face:
             heat=min(1.,heat+.20*speech)
             tint=Image.new('RGBa',self.size,(254,92,115,255))
             patch.paste(tint,(0,0),self.blush.point(lambda v:v*heat))
+        if rig.fatigue>.01:
+            shadow=Image.new('RGBa',self.size,(63,40,84,255))
+            patch.paste(shadow,(0,0),self.circles.point(lambda a:a*rig.fatigue))
         x,y=self.mouth
+        if rig.grump>.13 and not f.zone and not smile and opening<.035 and speech<=.04:
+            m='担心'
         if m in ('惊讶','好奇','担心') and opening<.1 and speech<=.04:
             if m=='担心':
                 worried=rest.copy()

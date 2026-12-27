@@ -1,11 +1,15 @@
 """Independent attention, idle decisions and work sessions, driven by monotonic time."""
 from math import exp
 from random import Random
+import time
+from routine import Routine
 
 
 class Companion:
     def __init__(self, now, rng=None):
         self.rng = rng or Random()
+        self.clock=time.localtime
+        self.routine=Routine(now)
         self.auto = True
         self.desk_selected = False
         self.lively = True
@@ -22,6 +26,7 @@ class Companion:
         self.priority_until = 0
         self.after = None
         self.returned = False
+        self.drowsy_return = False
         self.last_kind = ''
         self.run_start = now
         self.rest_stage = 0
@@ -38,25 +43,14 @@ class Companion:
             self.until=0
 
     def rest(self,now,idle):
-        # Each phase starts once per uninterrupted break. Smaller hobbies fill the gaps.
-        idle-=self.rest_offset
-        if idle>=150:
-            stage,pose,duration=4,17,float('inf')
-        elif idle>=92:
-            stage,pose,duration=3,7,22
-        elif idle>=40:
-            stage,pose,duration=2,16,26
-        elif idle>=18:
-            stage,pose,duration=1,2,5
-        else:
+        if idle<18+self.rest_offset:
             self.end_rest(now);return False
-        if stage>self.rest_stage:
-            self.rest_stage=stage;self.pose=self.previous=pose;self.after=None
-            self.stroll_start=now if pose==2 else None
-            self.until=now+duration;self.next_at=self.until+1.5
-            return True
-        if self.stroll_start is not None and now>=self.until:self.stroll_start=None
-        return False
+        if self.rest_stage and now<self.until:return True
+        pose,duration=self.routine.next_pose(now,idle,self.previous,self.rng)
+        self.rest_stage=pose;self.pose=self.previous=pose;self.after=None
+        self.stroll_start=now if pose==2 else None
+        self.until=now+duration;self.next_at=self.until
+        return True
 
     def interrupt(self,now,delay=3):
         self.end_rest(now)
@@ -65,6 +59,7 @@ class Companion:
         self.pose = None
         self.after = None
         self.returned = False
+        self.drowsy_return = False
         self.priority_until = now+delay
         self.next_at = self.priority_until+self.rng.uniform(3,6)
         self.score = 0
@@ -74,9 +69,12 @@ class Companion:
             return
         if kind=='move' and pixels<2:
             return
+        self.routine.engage(now)
+        if self.pose in (7,17) and self.routine.period=='night':self.drowsy_return=True
         self.end_rest(now)
         if self.lively and kind!='typing' and now-self.last >= 45 and self.cooldown.get(14,0)<=now:
             self.returned = True
+        if not self.returned:self.drowsy_return=False
         if kind!=self.last_kind or now-self.last>1.8:
             self.run_start=now
         self.last_kind=kind
@@ -90,6 +88,8 @@ class Companion:
             self.until=0
 
     def step(self,now,view,idle,locked=False,may_switch=True):
+        if self.routine.update(now,self.clock(),self.pose):
+            self.end_rest(now)
         if locked:
             self.interrupt(now,.6)
             return None
@@ -99,8 +99,10 @@ class Companion:
             self.returned=False
             if self.lively:
                 self.after=None
-                self.pose=self.previous=14 if view=='full' else 6
-                self.priority_until=now+1.5
+                greeting=14 if view=='full' and not self.drowsy_return else 6
+                self.pose=self.previous=greeting
+                self.priority_until=now if self.drowsy_return else now+1.5
+                self.drowsy_return=False
                 self.until=now+2.2
                 self.next_at=now+6
                 self.cooldown[14]=now+55
@@ -126,6 +128,7 @@ class Companion:
                     self.previous=self.pose
                 return 'full'
         if not self.lively:
+            self.end_rest(now)
             self.pose=None
             return None
         if view=='full' and self.rest(now,min(idle,now-self.last)):return None
@@ -148,8 +151,6 @@ class Companion:
                 weights={6:2,8:4,15:5} if self.last_kind=='typing' else {6:3,8:5,12:3}
             else:
                 weights={5:2,6:2,8:2,12:3,13:2,15:4}
-        elif idle>50:
-            weights={8:3,7:4,12:4,13:2,6:1}
         elif score>1:
             weights={8:3,12:4,13:3,5:1,6:1,15:5}
         else:

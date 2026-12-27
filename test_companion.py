@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +24,10 @@ class CompanionTests(unittest.TestCase):
         w.pet_mode(True);w.show();self.app.processEvents();w.timer.stop()
         self.assertTrue(hasattr(w,'companion'))
         self.start=desk.time.monotonic()
+        self.at_hour(10)
+
+    def at_hour(self,hour):
+        self.w.companion.clock=lambda:datetime(2026,12,27,hour).timetuple()
 
     def simulate(self, seconds, event=None, interval=.1):
         w=self.w
@@ -62,7 +67,8 @@ class CompanionTests(unittest.TestCase):
         views,states=self.simulate(90,'move')
         self.assertEqual(set(views),{'full'})
         self.assertGreaterEqual(len(set(states)),3)
-        _,rest=self.simulate(190)
+        self.at_hour(13)
+        _,rest=self.simulate(240)
         self.assertIn(7,rest)
         self.assertTrue(any(x!=7 for x in rest[900:]))
         w.set_view('head');self.assertEqual(set(self.simulate(16,'typing')[0]),{'head'})
@@ -173,8 +179,10 @@ class CompanionTests(unittest.TestCase):
     def test_selected_desk_allows_idle_outing_and_recovers_on_input(self):
         w=self.w;w.activity.available=False;w.set_auto(True);w.set_view('work')
         anchor=w.geometry().bottomRight();w.companion.rng.seed(24)
+        self.at_hour(20)
         seen=set();xs=set();steps=set()
-        for _ in range(240):
+        for second in range(450):
+            if second==330:self.at_hour(23)
             views,poses=self.simulate(1);seen.update(poses)
             if 2 in poses:
                 xs.add(w.x());steps.add(round(w.rig.stride,2))
@@ -207,10 +215,12 @@ class CompanionTests(unittest.TestCase):
                 self.assertIn(k,desk.POSES);w.perform(k);w.rig.previous=-1
                 image=w.grab().toImage();self.assertEqual(w.pose_slot(desk.time.monotonic()),k)
                 self.assertGreater(sum(image.pixelColor(x,y).alpha()>128 for x in range(0,w.width(),3) for y in range(0,w.height(),3)),150)
+        self.at_hour(23)
         self.simulate(260,interval=.5);self.assertEqual(w.pose_slot(self.start),17)
         self.assertNotIn(17,self.simulate(1,'typing')[1])
 
     def test_waking_from_sleep_restores_short_idle_hobbies(self):
+        self.at_hour(23)
         w=self.w;w.set_view('full');self.simulate(200,interval=.5)
         self.assertEqual(w.companion.pose,17)
         self.simulate(.2,'typing');self.simulate(11)

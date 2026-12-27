@@ -116,11 +116,14 @@ class Surface:
         shrug=frame.touch if frame.zone=='shoulder' else 0.
         smile={'开心':.85,'浅笑':.48,'笑弯眼':1.,'得意':.56,'害羞':.54,'担心':-.4}.get(frame.mood,0.)
         brow={'惊讶':.85,'好奇':.65,'担心':1.,'专注':-.64,'得意':-.29}.get(frame.mood,0.)
-        args=(c.c_float*27)(yaw,pitch,.009*rig.tilt+.013*yaw,
+        wear=rig.fatigue if not frame.zone else rig.fatigue*.35
+        brow=max(-1.,brow-.95*rig.grump)
+        slump=wear*(.49+.16*sin(rig.clock*1.3))
+        args=(c.c_float*27)(yaw,min(1.,pitch+.12*slump),.009*rig.tilt+.013*yaw-.055*slump,
                            .155*(rig.hair-yaw)+.015*sin(rig.clock*1.5),.025*sin(rig.breath),
                            contact*.13,shrug*.18,frame.side,gaze*.058,vertical*.037,
-                           rig.lean,rig.turn,rig.left_load,rig.right_load,rig.accent,
-                           rig.jaw if self.slot!=20 else 0.,rig.expression,
+                           rig.lean,rig.turn,rig.left_load,rig.right_load,rig.accent+slump,
+                           rig.jaw if self.slot!=20 else 0.,rig.expression-.4*wear,
                            rig.fringe-yaw,rig.swing-rig.hair,rig.drape-rig.turn,rig.clavicle,rig.recoil,
                            rig.emphasis,min(1.,smile+.38*rig.spread),brow,rig.clock,rig.speech)
         masks=(self.weights,len(self.weights)) if _layered else ()

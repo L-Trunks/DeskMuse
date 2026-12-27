@@ -12,7 +12,7 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QRadialGradient
 
 VIEWS = {'full': ('全身', 150, 250), 'work': ('桌前工作', 220, 220), 'head': ('头像', 88, 88)}
-POSES = {0: '站好', 1: '转身', 2: '散步', 4: '小跑', 5: '捧脸', 6: '伸懒腰', 7: '打盹', 8: '坐一会儿', 12: '读书', 13: '喝茶', 14: '挥手', 15: '思考', 16: '看电视', 17: '躺下睡觉'}
+POSES = {0: '站好', 1: '转身', 2: '散步', 4: '小跑', 5: '捧脸', 6: '伸懒腰', 7: '打盹', 8: '坐一会儿', 12: '读书', 13: '喝茶', 14: '挥手', 15: '思考', 16: '看电视', 17: '躺下睡觉', 18: '吃饭', 19: '玩掌机', 20: '熬夜托腮'}
 ART = Path(__file__).resolve().parent / 'art' / 'poses'
 WORK_POSES = json.loads((ART.parent/'desk/anchors.json').read_text('utf8'))
 
@@ -51,6 +51,8 @@ class Rig:
     glance: float = 0
     gaze_target: float = 0
 
+    fatigue: float = 0
+    grump: float = 0
     lean: float = 0
     turn: float = 0
     left_load: float = 0
@@ -77,7 +79,7 @@ class Rig:
     def blend_pose(self, slot, t):
         if slot != self.previous:
             self.outgoing,self.previous,self.changed = self.previous,slot,t
-            self.transition = .28 if {slot,self.outgoing} & {7,8,16,17} else .15
+            self.transition = .28 if {slot,self.outgoing} & {7,8,16,17,18,19,20} else .15
             if self.outgoing < 0 or slot in (2,4) or self.outgoing in (2,4):
                 self.transition = 0
         if not self.transition or t-self.changed >= self.transition:
@@ -164,6 +166,9 @@ class Rig:
         self.reach = smooth(self.reach, f.opacity if f.icon in ('wheel', 'click') else 0, 12)
         self.nod = smooth(self.nod, f.down, 10)
         self.tilt = smooth(self.tilt, f.tilt if f.icon not in ('drag', 'typing') else 0, 12)
+        if self.fatigue and not f.zone:
+            self.blink=max(self.blink,self.fatigue*.67*max(0.,cos(self.clock*.88))**16)
+            self.tilt-=self.fatigue*dt*9
 
     def slot(self, view, now, idle, frame, moving, speaking):
         if view == 'head':
@@ -211,6 +216,11 @@ class Puppet:
                 # Premultiplied channels avoid dark seams around hair and lace during interpolation.
                 self.images.append(image.convert('RGBa'))
         self.rest={slot:QImage(str(ART.parent/'rest'/f"{info['id']}-{pose}.png")) for slot,pose in [(16,'tv'),(17,'sleep')]}
+        self.routine_images={}
+        for slot,name in [(18,'meal'),(19,'game'),(20,'tired')]:
+            with Image.open(ART.parent/'routine'/f"{info['id']}-{name}.png") as sprite:
+                self.routine_images[slot]=sprite.convert('RGBa')
+        self.routine_frame=None
         self.rest_scaled={}
         self.work = WORK_POSES[info['id']]
         self.table = Table(info['id'])
@@ -499,6 +509,7 @@ class Puppet:
         return nodes,cells
 
     def render(self, slot, rig, t, f, gaze, vertical, opening, limit=None, layered=False):
+        if slot in self.routine_images:return self.daily_frame(slot,t,limit)
         if slot in self.rest:return self.rest[slot]
         image = self.plate if layered and slot==9 else self.images[slot]
         w,h = image.size
@@ -571,6 +582,44 @@ class Puppet:
         scale = min(92/image.width, 66/mouth, 112/image.height)
         return QRectF(44-(x1+x2)*scale/2, min(4, 47-(y1+y2)*scale/2),
                       image.width*scale, image.height*scale)
+
+    def daily_frame(self,slot,t,limit):
+        image=self.routine_images[slot]
+        scale=min(1.,(limit or 500)/300)
+        w,h=round(image.width*scale),round(image.height*scale)
+        key=(slot,w,int(t*(18 if slot==19 else 12)))
+        if self.routine_frame and self.routine_frame[0]==key:return self.routine_frame[1]
+        # The head and hands lead the action. The seated figure stays anchored below the knees.
+        pulse=sin(t*2.05)
+        if slot==18:
+            bite=(.5+.5*cos(1.76*t+.32*sin(.83*t)))**2
+            head_x=-.018*bite;head_y=.017*bite+.003*sin(t*10)*bite
+            hand_x=.018*bite;hand_y=.024-.035*bite;hand_center=.36
+        elif slot==19:
+            dodge=sin(3.1*t)*(.6+.4*sin(.88*t))
+            press=sin(15*t)*(.5+.5*cos(4*t))
+            head_x=.026*dodge;head_y=.007*sin(t*4)+.009*abs(dodge)
+            hand_x=.015*dodge;hand_y=.005*press+.006*sin(3.1*t);hand_center=.45
+        else:
+            sigh=(.5+.5*sin(1.4*t))**3
+            head_x=-.009*sigh;head_y=.026*sigh+.004*pulse
+            hand_x=head_x*.65;hand_y=head_y*.76;hand_center=.36
+        cols=10;rows=14;points=[];mesh=[]
+        for j in range(rows+1):
+            v=j/rows
+            for i in range(cols+1):
+                u=i/cols;face=weight(u,.52,.48)*weight(v,.21,.36)
+                hand=weight(u,hand_center,.33)*weight(v,.42,.19)
+                dx=head_x*face+hand_x*hand
+                dy=head_y*face+hand_y*hand+.0035*pulse*weight(v,.46,.29)
+                points.append((image.width*(u-dx),image.height*(v-dy)))
+                if not i or not j:continue
+                k=len(points)-1
+                mesh.append(((round((i-1)*w/cols),round((j-1)*h/rows),round(i*w/cols),round(j*h/rows)),
+                             points[k-cols-2]+points[k-1]+points[k]+points[k-cols-1]))
+        sprite=image.transform((w,h),Image.Transform.MESH,mesh,Image.Resampling.BILINEAR)
+        frame=QImage(sprite.tobytes(),w,h,w*4,QImage.Format_RGBA8888_Premultiplied).copy()
+        self.routine_frame=(key,frame);return frame
 
     def paint_rest(self,p,image,slot,t):
         w=144;h=w*image.height()/image.width()
@@ -648,7 +697,7 @@ class Puppet:
                         p.setOpacity(lights.level(key,now));p.setBrush(glow);p.drawEllipse(center,11,8)
             p.restore()
             return
-        heights = {7:139,8:195,6:238,16:169,17:36}
+        heights = {7:139,8:195,6:238,16:169,17:36,18:185,19:184,20:157}
         h = sum(heights.get(index,233)*opacity for index,opacity in layers)
         lift = (f.lift*.73 if f.icon=='poke' else 0)+rig.dropped*5
         squash = f.squash if f.icon=='land' else 0
@@ -666,7 +715,8 @@ class Puppet:
             current = frame if index==slot else self.render(index,rig,t,f,gaze,vertical,opening,limit)
             if index in self.rest:
                 p.setOpacity(opacity);self.paint_rest(p,current,index,t);continue
-            if slot in self.rest or rig.outgoing in self.rest:h=heights.get(index,233)
+            if slot>=16 or rig.outgoing>=16:h=heights.get(index,233)
+            if index>=18:h=min(h,144*current.height()/current.width())
             fw=min(144,current.width()*h/current.height())
             fh=h*(1-squash)
             p.setOpacity(opacity)

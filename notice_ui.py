@@ -83,7 +83,7 @@ def mouth_position(w):
         *_,x,y=p.points['0'];im=p.images[0];u=.5+(x/im.width-.5)*min(144,233*im.width/im.height)/150
         slot=w.rig.previous
         if slot==17:u=.21
-        v={7:.59,8:.36,6:.31,2:.31,4:.31,16:.52,17:.90}.get(slot,(10+233*y/im.height)/250)
+        v={7:.59,8:.36,6:.31,2:.31,4:.31,16:.52,17:.90,18:.48,19:.48,20:.55}.get(slot,(10+233*y/im.height)/250)
     pt=w.mapToGlobal(QPoint(round(w.width()*u),round(w.height()*v)))
     area=w.work_area();sign=-1 if w.geometry().center().x()>area.center().x() else 1
     # Start the tail at the near cheek, not in front of the eyes or keyboard.
@@ -448,6 +448,7 @@ class Mailbox(QObject):
                 self.cue=priority,now
         if item.speakable and self.smart:
             self.pending.append((time.monotonic(),item))
+        if self.owner.pet and self.owner.companion.pose in (7,17,18,19,20):return
         if not self.owner.busy and not self.owner.audio and not self.owner.mic and self.owner.mood=='平静':
             self.owner.select_mood('浅笑' if item.kind=='job.completed' else '好奇')
             self.owner.mood_end=time.monotonic()+.85

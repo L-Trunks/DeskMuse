@@ -55,16 +55,16 @@ class Actor:
         self.small=None
         self.accent=QColor({'绯月':'#e65c7d','霓可':'#24b5bd','闻溪':'#b47e4e','千绫':'#e58948','青萝':'#397766','夜蔷':'#9c2f50'}[info['name']])
 
-    def pose(self, blink, opening, gaze, mood, rounded=0.,vertical=0.,spread=0.,speaking=False):
-        key = (round(blink*22),round(opening*24),round(gaze*7),mood,round(rounded*7),round(vertical*3),round(spread*5),speaking)
+    def pose(self, blink, opening, gaze, mood, rounded=0.,vertical=0.,spread=0.,speaking=False,fatigue=0.,grump=0.):
+        key = (round(blink*22),round(opening*24),round(gaze*7),mood,round(rounded*7),round(vertical*3),round(spread*5),speaking,round(fatigue*18),round(grump*8))
         if key in self.cache:
             return self.cache[key]
-        if key[:3] == (0, 0, 0) and not key[5] and mood == '平静':
+        if key[:3] == (0, 0, 0) and not key[5] and not fatigue and mood == '平静':
             return self.raw
         img = self.raw.copy()
         p = QPainter(img)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        self.features(p,blink,opening,gaze,vertical,mood,rounded,spread,speaking)
+        self.features(p,blink,opening,gaze,vertical,mood,rounded,spread,speaking,fatigue,grump)
         p.end()
         if len(self.cache) >= 3:
             self.cache.clear()
@@ -72,13 +72,13 @@ class Actor:
         return img
 
 
-    def features(self,p,blink,opening,gaze,vertical,mood,rounded=0.,spread=0.,speaking=False):
+    def features(self,p,blink,opening,gaze,vertical,mood,rounded=0.,spread=0.,speaking=False,fatigue=0.,grump=0.):
         blink = max(
             blink,
             {'开心': 0.12, '得意': 0.22, '担心': 0.08, '害羞': 0.17, '困倦': 1, '犯困': 0.58, '专注': 0.17}.get(mood, 0),
         )
         for i, (x, y, w, h) in enumerate(self.info['eyes']):
-            shut = max(blink,.115*opening)
+            shut = max(blink,.115*opening,.43*fatigue+.13*grump)
             p.save()
             p.translate(x, y)
             p.rotate(self.info['angle'])
@@ -92,11 +92,16 @@ class Actor:
                 p.drawEllipse(QRectF(cx - w * 1.3, cy - 22, w * 2.6, 44))
             p.restore()
             self.lids.draw(p,i,shut,mood in ('笑弯眼','开心','害羞'),gaze,vertical)
+            if fatigue>.01:
+                p.save();p.translate(x,y);p.rotate(self.info['angle']);p.scale(w*1.05,h*.89)
+                shade=QRadialGradient(0,1.28,1.)
+                shade.setColorAt(0,QColor(63,38,85,round(145*fatigue)));shade.setColorAt(1,QColor(72,43,88,0))
+                p.setPen(Qt.NoPen);p.setBrush(shade);p.drawEllipse(QRectF(-1,.28,2,2));p.restore()
         expression={'惊讶':.45,'好奇':.19,'笑弯眼':.55}.get(mood,0)
         amount=min(1,opening) if speaking else max(expression,min(1,opening))
         form={'浅笑':.55,'笑弯眼':1.,'开心':.87,'得意':.65,'担心':-.7,'害羞':.65,'专注':-.3}.get(mood,0.)
         p.save();p.setCompositionMode(QPainter.CompositionMode_Source)
-        self.lips.draw(p,amount,min(1.,form+.50*spread),max(rounded,.85 if mood=='惊讶' and not speaking else 0.))
+        self.lips.draw(p,amount,max(-1.,min(1.,form+.50*spread-grump)),max(rounded,.85 if mood=='惊讶' and not speaking else 0.))
         p.restore()
 
     def paint_pet(self, p, t, gaze, vertical, opening, frame):
@@ -129,7 +134,7 @@ class Actor:
         if rig is None:rig=Rig(clock=t,yaw=.34*gaze,breath=t*1.8)
         blink=max(rig.blink,gesture(mood,age),.13*rig.expression)
         img=self.pose(blink,opening,gaze-.35*rig.yaw+rig.glance,mood,rig.rounded,
-                      rig.pitch*.9,rig.spread,rig.speech>.04)
+                      rig.pitch*.9,rig.spread,rig.speech>.04,rig.fatigue,rig.grump)
         if self.model.native:
             tex=img.convertToFormat(QImage.Format_RGBA8888_Premultiplied)
             width=min(864,round(bounds.width()*p.device().devicePixelRatioF()*1.12))
@@ -528,7 +533,7 @@ class Desk(QWidget):
         if not self.companion.lively and self.mood=='平静' and (frame.icon in ('sleep','wake') or not frame.icon):
             frame = type(frame)()
         attention = self.companion.pose
-        if self.view=='full' and attention in (2,16) and frame.icon=='sleep':
+        if self.view=='full' and attention not in (None,7,17) and frame.icon=='sleep':
             return type(frame)()
         if self.view=='work':
             frame.down = 0.
@@ -561,7 +566,7 @@ class Desk(QWidget):
         now = time.monotonic()
         self.companion.interrupt(now,3)
         self.rig.manual = slot
-        self.rig.until = now + (12 if slot in (16,17) else 8 if slot in (7,8,12) else 4 if slot in (13,15) else 2.6)
+        self.rig.until = now + (12 if slot in (16,17,18,19,20) else 8 if slot in (7,8,12) else 4 if slot in (13,15) else 2.6)
         self.timer.start(33)
         self.update()
 
@@ -660,6 +665,7 @@ class Desk(QWidget):
         if pixel.isNull() or pixel.pixelColor(0,0).alpha()<155:return
         self.hover_fired=True;self.hover_anchor=QPoint(pos)
         self.next_line=now+self.REPLY_GAP
+        self.companion.routine.engage(now)
         self.response.touch(zone,-1 if pos.x()<self.width()/2 else 1,now)
         if self.mood!='平静':self.select_mood('平静')
         self.companion.interrupt(now,3)
@@ -689,6 +695,14 @@ class Desk(QWidget):
         slot=self.pose_slot(time.monotonic())
         height={7:139,8:195,6:238}.get(slot,233)
         if slot==17:return 'crown' if u<.43 else 'shoulder'
+        if slot in (18,19,20):
+            img=self.puppet.routine_images[slot]
+            height=min({18:185,19:184,20:157}[slot],144*img.height/img.width)
+            rel=1-(243-v*250)/height
+            if rel<.20:return 'crown'
+            if rel<.33:return 'cheek'
+            if rel<.59:return 'hand'
+            return 'leg' if rel<.83 else 'feet'
         if slot==16:
             if v<.47:return 'crown'
             if v<.59:return 'cheek'
@@ -832,6 +846,7 @@ class Desk(QWidget):
         if self.view=='work' and zone in ('eyes','cheek'):
             face_x=(self.puppet.work['eyes'][0]+self.puppet.work['eyes'][2])/2+27*self.rig.yaw
             side=-1 if pos.x()*440/self.width()<face_x else 1
+        self.companion.routine.engage(now)
         self.hover_fired=True;self.hover_anchor=QPoint(pos);self.hover_origin=None;self.hover_out=None
         quiet=now-self.last_tap>=.48;self.last_tap=now
         # Keep immediate physical feedback separate from the shared throttle for text and audio.
@@ -1085,6 +1100,7 @@ class Desk(QWidget):
         t=self.text.text().strip()
         if not t:return
         self.stop();self.pending=t
+        self.companion.routine.engage(time.monotonic())
         intent=replies.intent(t)
         if intent:
             self.fixed_line(intent,chat=True);return
@@ -1205,6 +1221,7 @@ class Desk(QWidget):
                 if locked_motion or any(self.lights.held(k,now) for k in self.lights.active):
                     # Keep the desk awake without counting repeats as new typing beats.
                     self.response.react('move',now)
+                    self.companion.routine.engage(now)
                     self.companion.last_busy=self.companion.last=now
         if self.pet and not delta_cursor.isNull() and self.linked and self.isVisible() and not self.isMinimized():
             self.response.react('move', now)
@@ -1213,6 +1230,8 @@ class Desk(QWidget):
                 if self.view=='work':
                     self.hands.track(*self.screen_target(cursor),now)
         self.pointer = cursor
+        if not self.pet and self.isVisible():
+            self.companion.routine.update(now,self.companion.clock(),None)
         if self.pet and self.isVisible() and not self.isMinimized():
             if self.followup:self.deliver_followup(now)
             if self.hover_enabled and self.mail and not self.voice_dialog:
@@ -1275,6 +1294,9 @@ class Desk(QWidget):
                 self.audio.stop()
                 self.audio = None
                 self.reaction_audio = None
+        routine=self.companion.routine
+        self.rig.fatigue=routine.fatigue if self.companion.lively else 0.
+        self.rig.grump=routine.grump if self.companion.lively and self.mood=='平静' else 0.
         speech_pose=self.speech_motion
         speech_pose.step(samples,dt);self.opening=speech_pose.opening
         self.rig.spread=speech_pose.spread;self.rig.emphasis=speech_pose.emphasis
@@ -1293,7 +1315,8 @@ class Desk(QWidget):
             self.rig.advance(dt, self.gaze, self.vertical, frame, distance)
             moving |= self.rig.walking > .01 or abs(self.rig.hair-self.rig.yaw) > .02
             moving |= frame.mood == '专注' or self.rig.until > now
-            if (self.stroll_home is not None or self.destination is not None or self.lights.active or self.rig.blink or self.hands.active
+            if self.companion.pose in (18,19,20):interval=55 if self.companion.pose==19 else 80
+            elif (self.stroll_home is not None or self.destination is not None or self.lights.active or self.rig.blink or self.hands.active
                     or self.rig.until>now or self.dragging or frame.zone or abs(self.rig.cloth)>.012
                     or self.rig.transition and self.view == 'full'):
                 interval = 17
