@@ -9,10 +9,10 @@ from hands import Table
 from mesh3d import Surface
 from faces import Face
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QRadialGradient
 
 VIEWS = {'full': ('全身', 150, 250), 'work': ('桌前工作', 220, 220), 'head': ('头像', 88, 88)}
-POSES = {0: '站好', 1: '转身', 2: '散步', 4: '小跑', 5: '捧脸', 6: '伸懒腰', 7: '打盹', 8: '坐一会儿', 12: '读书', 13: '喝茶', 14: '挥手', 15: '思考'}
+POSES = {0: '站好', 1: '转身', 2: '散步', 4: '小跑', 5: '捧脸', 6: '伸懒腰', 7: '打盹', 8: '坐一会儿', 12: '读书', 13: '喝茶', 14: '挥手', 15: '思考', 16: '看电视', 17: '躺下睡觉'}
 ART = Path(__file__).resolve().parent / 'art' / 'poses'
 WORK_POSES = json.loads((ART.parent/'desk/anchors.json').read_text('utf8'))
 
@@ -57,7 +57,7 @@ class Rig:
     def blend_pose(self, slot, t):
         if slot != self.previous:
             self.outgoing,self.previous,self.changed = self.previous,slot,t
-            self.transition = .24 if 7 in (slot,self.outgoing) or 8 in (slot,self.outgoing) else .15
+            self.transition = .28 if {slot,self.outgoing} & {7,8,16,17} else .15
             if self.outgoing < 0 or slot in (2,4) or self.outgoing in (2,4):
                 self.transition = 0
         if not self.transition or t-self.changed >= self.transition:
@@ -154,6 +154,8 @@ class Puppet:
             with Image.open(folder/f'{slot}.png') as image:
                 # Premultiplied channels avoid dark seams around hair and lace during interpolation.
                 self.images.append(image.convert('RGBa'))
+        self.rest={slot:QImage(str(ART.parent/'rest'/f"{info['id']}-{pose}.png")) for slot,pose in [(16,'tv'),(17,'sleep')]}
+        self.rest_scaled={}
         self.work = WORK_POSES[info['id']]
         self.table = Table(info['id'])
         def load(name):
@@ -413,6 +415,7 @@ class Puppet:
         return nodes,cells
 
     def render(self, slot, rig, t, f, gaze, vertical, opening, limit=None, layered=False):
+        if slot in self.rest:return self.rest[slot]
         image = self.plate if layered and slot==9 else self.images[slot]
         w,h = image.size
         scale = min(1,limit/h) if limit else 1
@@ -485,6 +488,32 @@ class Puppet:
         return QRectF(44-(x1+x2)*scale/2, min(4, 47-(y1+y2)*scale/2),
                       image.width*scale, image.height*scale)
 
+    def paint_rest(self,p,image,slot,t):
+        w=144;h=w*image.height()/image.width()
+        if slot==17:h+=.6*sin(t*1.55)
+        # Filter thin lace and hair once at the actual device size, including fractional DPI.
+        width=round(w*p.worldTransform().m11()*p.device().devicePixelRatioF())
+        if slot not in self.rest_scaled or self.rest_scaled[slot].width()!=width:
+            self.rest_scaled[slot]=image.scaledToWidth(width,Qt.SmoothTransformation)
+        p.drawImage(QRectF(-w/2,-h,w,h),self.rest_scaled[slot])
+        p.save()
+        if slot==16:
+            # The screen faces the actor. Keep the changing light inside the chair silhouette.
+            glow=QRadialGradient(-11,-h*.53,34)
+            level=round(36+11*sin(3.1*t)+6*cos(6.3*t))
+            glow.setColorAt(0,QColor(145,212,255,level));glow.setColorAt(1,QColor(153,219,255,0))
+            p.setPen(Qt.NoPen);p.setBrush(glow);p.drawEllipse(QPointF(-11,-h*.53),34,34)
+        else:
+            for j in range(2):
+                u=(t/3.3+j*.5)%1
+                p.save();p.translate(-38+15*u,-h-4-24*u);p.scale(.65+.5*u,.65+.5*u)
+                p.setOpacity(p.opacity()*sin(pi*u))
+                mark=QPainterPath();mark.moveTo(0,-8);mark.lineTo(7,-8);mark.lineTo(0,0);mark.lineTo(7,0)
+                for color,size in [('#fffaf1',4),('#695577',1.8)]:
+                    p.setPen(QPen(QColor(color),size,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin));p.drawPath(mark)
+                p.restore()
+        p.restore()
+
     def paint(self, p, view, slot, t, rig, f, gaze, vertical, opening, lights=None, now=0, hands=None):
         _,width,height = VIEWS[view]
         if view == 'full' and slot in (2, 4):
@@ -524,7 +553,7 @@ class Puppet:
                 self.table.accents(p,hands,lights,now)
             p.restore()
             return
-        heights = {7:139,8:195,6:238}
+        heights = {7:139,8:195,6:238,16:169,17:36}
         h = sum(heights.get(index,233)*opacity for index,opacity in layers)
         lift = (f.lift*.73 if f.icon=='poke' else 0)+rig.dropped*5
         squash = f.squash if f.icon=='land' else 0
@@ -540,6 +569,9 @@ class Puppet:
             if opacity <= .001:
                 continue
             current = frame if index==slot else self.render(index,rig,t,f,gaze,vertical,opening,limit)
+            if index in self.rest:
+                p.setOpacity(opacity);self.paint_rest(p,current,index,t);continue
+            if slot in self.rest or rig.outgoing in self.rest:h=heights.get(index,233)
             fw=min(144,current.width()*h/current.height())
             fh=h*(1-squash)
             p.setOpacity(opacity)

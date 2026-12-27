@@ -82,7 +82,8 @@ def mouth_position(w):
     else:
         *_,x,y=p.points['0'];im=p.images[0];u=.5+(x/im.width-.5)*min(144,233*im.width/im.height)/150
         slot=w.rig.previous
-        v={7:.59,8:.36,6:.31,2:.31,4:.31}.get(slot,(10+233*y/im.height)/250)
+        if slot==17:u=.21
+        v={7:.59,8:.36,6:.31,2:.31,4:.31,16:.52,17:.90}.get(slot,(10+233*y/im.height)/250)
     pt=w.mapToGlobal(QPoint(round(w.width()*u),round(w.height()*v)))
     area=w.work_area();sign=-1 if w.geometry().center().x()>area.center().x() else 1
     # Start the tail at the near cheek, not in front of the eyes or keyboard.
@@ -120,7 +121,7 @@ class Bubble(QWidget):
     def __init__(self,mail):
         super().__init__(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint|Qt.WindowDoesNotAcceptFocus)
         self.mail=mail;self.visible_rows=[];self.until=0;self.start=0;self.hovered=False;self.pressed=None
-        self.status='';self.waiting=False
+        self.status='';self.waiting=False;self.on_voice_click=None
         self.setAttribute(Qt.WA_TranslucentBackground);self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setCursor(Qt.PointingHandCursor);self.setAccessibleName('打开桌宠消息列表');self.setToolTip('点击查看消息 · 右键收起')
         self.clock=QTimer(self);self.clock.timeout.connect(self.step)
@@ -131,7 +132,7 @@ class Bubble(QWidget):
     def reply(self,name,text):
         if not self.mail.can_show() or self.mail.panel.isVisible():return
         if self.visible_rows and self.visible_rows[-1].kind!='gesture':return
-        self.status='';self.waiting=False
+        self.status='';self.waiting=False;self.on_voice_click=None
         self.setToolTip('停留可继续阅读 · 右键收起')
         now=time.monotonic()
         # Reusing an open speech balloon must not replay its transparent first frame.
@@ -167,7 +168,7 @@ class Bubble(QWidget):
         if rect!=self.geometry():self.setGeometry(rect)
 
     def dismiss(self):
-        self.clock.stop();self.pressed=None;self.visible_rows.clear();self.hovered=False;self.status='';self.waiting=False;self.hide()
+        self.clock.stop();self.pressed=None;self.on_voice_click=None;self.visible_rows.clear();self.hovered=False;self.status='';self.waiting=False;self.hide()
 
     def step(self):
         now=time.monotonic()
@@ -201,6 +202,8 @@ class Bubble(QWidget):
 
     def mouseReleaseEvent(self,event):
         item,self.pressed=self.pressed,None
+        if event.button()==Qt.LeftButton and self.on_voice_click and self.rect().contains(event.pos()):
+            callback=self.on_voice_click;self.on_voice_click=None;callback();return
         if event.button()==Qt.LeftButton and item is not None and self.row_at(event.pos()) is item:
             self.mail.activate(item)
 

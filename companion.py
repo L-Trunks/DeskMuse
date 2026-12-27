@@ -7,6 +7,7 @@ class Companion:
     def __init__(self, now, rng=None):
         self.rng = rng or Random()
         self.auto = True
+        self.desk_selected = False
         self.lively = True
         self.reset(now)
 
@@ -23,8 +24,43 @@ class Companion:
         self.returned = False
         self.last_kind = ''
         self.run_start = now
+        self.rest_stage = 0
+        self.rest_offset = self.rng.uniform(0,8)
+        self.stroll_start = None
+
+    def end_rest(self,now):
+        if self.rest_stage:
+            self.rest_stage=0
+            self.next_at=now+self.rng.uniform(4,7)
+            self.rest_offset=self.rng.uniform(0,8)
+            self.stroll_start=None
+            self.pose=self.after=None
+            self.until=0
+
+    def rest(self,now,idle):
+        # Each phase starts once per uninterrupted break. Smaller hobbies fill the gaps.
+        idle-=self.rest_offset
+        if idle>=150:
+            stage,pose,duration=4,17,float('inf')
+        elif idle>=92:
+            stage,pose,duration=3,7,22
+        elif idle>=40:
+            stage,pose,duration=2,16,26
+        elif idle>=18:
+            stage,pose,duration=1,2,5
+        else:
+            self.end_rest(now);return False
+        if stage>self.rest_stage:
+            self.rest_stage=stage;self.pose=self.previous=pose;self.after=None
+            self.stroll_start=now if pose==2 else None
+            self.until=now+duration;self.next_at=self.until+1.5
+            return True
+        if self.stroll_start is not None and now>=self.until:self.stroll_start=None
+        return False
 
     def interrupt(self,now,delay=3):
+        self.end_rest(now)
+        self.last=now
         self.until = 0
         self.pose = None
         self.after = None
@@ -38,7 +74,8 @@ class Companion:
             return
         if kind=='move' and pixels<2:
             return
-        if self.lively and now-self.last >= 45 and self.cooldown.get(14,0)<=now:
+        self.end_rest(now)
+        if self.lively and kind!='typing' and now-self.last >= 45 and self.cooldown.get(14,0)<=now:
             self.returned = True
         if kind!=self.last_kind or now-self.last>1.8:
             self.run_start=now
@@ -71,12 +108,13 @@ class Companion:
         score=self.score*exp(-max(0,now-self.last)/1.4)
         if self.auto and may_switch:
             if view=='full' and score>=2.45:
+                self.end_rest(now)
                 self.working=True
                 self.entered=now
                 self.pose=self.after=None
                 self.next_at=now+4
                 return 'work'
-            if self.working and view=='work' and now-self.last_busy>10 and now-self.entered>9:
+            if view=='work' and now-self.last_busy>(45 if self.desk_selected else 10) and now-self.entered>9:
                 self.working=False
                 self.entered=now
                 self.next_at=now+1.4
@@ -90,6 +128,7 @@ class Companion:
         if not self.lively:
             self.pose=None
             return None
+        if view=='full' and self.rest(now,min(idle,now-self.last)):return None
         if now>=self.until:
             self.pose=None
             if self.after is not None and view=='full' and now-self.until<1.5:
@@ -102,7 +141,6 @@ class Companion:
             self.after=None
         if now<self.next_at:
             return None
-        # No window travel here: choices may animate the actor, never take over the user's desktop.
         if view=='head':
             weights={5:3,11:1,6:2}
         elif view=='work':

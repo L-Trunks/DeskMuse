@@ -170,6 +170,53 @@ class CompanionTests(unittest.TestCase):
             self.assertNotEqual(a.copy(0,0,a.width(),165), b.copy(0,0,b.width(),165))
             self.assertEqual(a.copy(0,200,a.width(),80),b.copy(0,200,b.width(),80))
 
+    def test_selected_desk_allows_idle_outing_and_recovers_on_input(self):
+        w=self.w;w.activity.available=False;w.set_auto(True);w.set_view('work')
+        anchor=w.geometry().bottomRight();w.companion.rng.seed(24)
+        seen=set();xs=set();steps=set()
+        for _ in range(240):
+            views,poses=self.simulate(1);seen.update(poses)
+            if 2 in poses:
+                xs.add(w.x());steps.add(round(w.rig.stride,2))
+                self.assertTrue(w.work_area().contains(w.geometry()))
+        self.assertTrue({9,2,16,17}<=seen,seen)
+        self.assertGreater(len(xs),1);self.assertGreater(len(steps),1)
+        self.assertEqual(w.geometry().bottomRight(),anchor)
+        self.assertIn('work',self.simulate(4,'typing')[0]);self.assertTrue(w.lights.enabled)
+        self.assertEqual(w.geometry().bottomRight(),anchor)
+
+    def test_pinned_work_and_disabled_autonomy_remain_stationary(self):
+        w=self.w;w.set_view('work');w.set_auto(False);pos=w.pos()
+        self.assertEqual(set(self.simulate(250,interval=.5)[1]),{9});self.assertEqual(w.pos(),pos)
+        w.set_view('full');w.set_lively(False);self.assertEqual(set(self.simulate(250,interval=.5)[1]),{0})
+
+    def test_stroll_interruption_restores_anchor_and_never_drifts(self):
+        w=self.w;w.set_view('full');w.move(1,20);start=w.pos();w.companion.rng.seed(2)
+        for _ in range(100):
+            self.simulate(.5)
+            if w.x()>start.x()+30:break
+        self.assertGreater(w.x(),start.x()+30)
+        self.simulate(.5,'typing');self.assertEqual(w.pos(),start)
+        self.assertNotEqual(w.pose_slot(self.start),2)
+
+    def test_rest_sprites_render_for_every_costume_and_wake_on_input(self):
+        w=self.w;w.set_view('full')
+        for i in range(len(desk.WARDROBE)):
+            w.choose(i)
+            for k in (16,17):
+                self.assertIn(k,desk.POSES);w.perform(k);w.rig.previous=-1
+                image=w.grab().toImage();self.assertEqual(w.pose_slot(desk.time.monotonic()),k)
+                self.assertGreater(sum(image.pixelColor(x,y).alpha()>128 for x in range(0,w.width(),3) for y in range(0,w.height(),3)),150)
+        self.simulate(260,interval=.5);self.assertEqual(w.pose_slot(self.start),17)
+        self.assertNotIn(17,self.simulate(1,'typing')[1])
+
+    def test_waking_from_sleep_restores_short_idle_hobbies(self):
+        w=self.w;w.set_view('full');self.simulate(200,interval=.5)
+        self.assertEqual(w.companion.pose,17)
+        self.simulate(.2,'typing');self.simulate(11)
+        self.assertIsNotNone(w.companion.previous)
+        self.assertNotEqual(w.companion.previous,17)
+
     def test_layout_is_bounded_and_key_centres_unique(self):
         for key in SURFACES:
             places=set()

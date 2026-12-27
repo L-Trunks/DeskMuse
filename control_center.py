@@ -35,6 +35,8 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         side=QVBoxLayout(rail);side.setContentsMargins(12,16,12,14);side.setSpacing(6)
         side.addWidget(label('DeskMuse','brand'));self.pages=QStackedWidget();base.addWidget(self.pages,1)
         self.api=chat_api.Settings(w);self.voice=speech.Settings(w);self.role=persona.Editor(w,speech)
+        self.role.sync_requested.connect(self.sync_roles)
+        self.prefix_job=None;w.bank.ready.connect(self.prefix_finished)
         self.roles={w.actor.info['name']:self.role};self.outfit_start=w.index
         self.pack=button(w.bank.title(),self.prepare)
         self.voice.layout().addWidget(self.pack)
@@ -85,6 +87,7 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
                 previous=self.role;self.role=self.roles.get(actor)
                 if self.role is None:
                     self.role=persona.Editor(w,self.speech);self.roles[actor]=self.role
+                    self.role.sync_requested.connect(self.sync_roles)
                     self.role.setParent(previous.parentWidget(),Qt.Widget)
                     self.role.setSizePolicy(QSizePolicy.Fixed,QSizePolicy.Preferred)
                     self.role.accepted.connect(lambda:self.applied(2));self.role.rejected.connect(self.reject)
@@ -97,6 +100,47 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
                 self.before=w.identity(),w.book.lines(actor)
             self.status.hide()
         self.update_outfit()
+
+    def sync_roles(self):
+        src=self.role;book=self.w.book
+        if src.waiting:return
+        try:profile=src.role()
+        except ValueError as exc:src.hint.setText(str(exc));return
+        if not profile.pet and profile.tone=='自然':
+            src.hint.setText('请先填写桌宠人设或选择语气。');return
+        missing=[];configured=[];pending=[]
+        for name in dict.fromkeys(row['name'] for row in self.w.wardrobe):
+            if name==src.actor:continue
+            editor=self.roles.get(name);old=book.get(name)
+            if editor and (editor.pet.toPlainText(),editor.tone.currentText())!=(old.pet,old.tone):
+                pending.append(name);continue
+            (configured if book.configured(name) else missing).append(name)
+        dialog=QDialog(self);dialog.setWindowTitle('同步到其他角色');dialog.setFixedWidth(410)
+        dialog.setStyleSheet('QDialog{background:#fffaf6}')
+        layout=QVBoxLayout(dialog);layout.setContentsMargins(20,20,20,18);layout.setSpacing(12)
+        layout.addWidget(label('同步'+src.actor+'的人设与语气','heading'))
+        note=label('保存当前页，并把人设和语气复制给其他角色。各自的昵称和专属台词保留，之后仍可单独修改。','muted')
+        note.setWordWrap(True);layout.addWidget(note)
+        layout.addWidget(label('待补充 · '+('、'.join(missing) or '没有空白角色'),'source'))
+        if pending:layout.addWidget(label('有未保存的人设，已跳过 · '+'、'.join(pending),'muted'))
+        replace=QCheckBox('同时替换已设定的角色');replace.setObjectName('replaceProfiles')
+        if configured:
+            layout.addWidget(replace);layout.addWidget(label('已设定 · '+'、'.join(configured),'muted'))
+        footer=QHBoxLayout();layout.addLayout(footer);footer.addStretch()
+        footer.addWidget(button('取消',dialog.reject));ok=button('',dialog.accept,'go');ok.setObjectName('applyProfiles');footer.addWidget(ok)
+        ok.setStyleSheet('QPushButton:enabled{background:#923758;color:white;font-weight:600}');ok.setMinimumHeight(40)
+        def update():
+            count=len(missing)+(len(configured) if replace.isChecked() else 0)
+            ok.setText(('替换并同步' if replace.isChecked() else '只补空白')+f'（{count} 位）');ok.setEnabled(count>0)
+        replace.toggled.connect(update);update()
+        accepted=dialog.exec_();overwrite=replace.isChecked();dialog.deleteLater()
+        if not accepted:return
+        names=missing+(configured if overwrite else [])
+        if not names or not src.save(sync=names,replace=overwrite):return
+        for name in names:
+            if name in self.roles:
+                editor=self.roles[name];editor.pet.setPlainText(profile.pet);editor.tone.setCurrentText(profile.tone)
+        self.status.setText(f'已同步 {len(names)} 位角色')
 
     def update_outfit(self):
         w=self.w
@@ -129,6 +173,18 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
             after=role,w.book.lines(w.actor.info['name'])
             if self.before!=after:w.bank.stop();self.review=True;self.before=after
         self.saved()
+        if index in (1,2) and w.bank.needs_prefix():
+            self.review=False
+            accepted=w.bank.offer_prefix(self)
+            self.prefix_job=(self.speech.selected(),w.identity().prefix()) if accepted else None
+            self.status.setText('称呼正在配音' if accepted else '已保存 · 称呼未配音')
+            self.pack.setText(w.bank.title())
+
+    def prefix_finished(self,ref,text,audio,error):
+        if self.prefix_job!=(ref,text):return
+        self.prefix_job=None;self.pack.setText(self.w.bank.title())
+        if ref==self.speech.selected() and text==self.w.identity().prefix():
+            self.status.setText('称呼已配音' if audio and not error and not self.w.bank.needs_prefix() else '称呼配音失败，请重试')
 
     def saved(self):
         self.status.setText('已保存当前页');self.status.show()
@@ -178,7 +234,7 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
             for k,t in items:b.addItem(t,k)
             b.setCurrentIndex(b.findData(chosen));b.activated.connect(lambda i:fn(b.itemData(i)));v.addWidget(b);return b
         def shape(key):
-            w.set_view(key);auto.setChecked(False);follow.setEnabled(key=='full');self.place_clear()
+            w.set_view(key);auto.setChecked(w.companion.auto);follow.setEnabled(key=='full');self.place_clear()
         view=combo('桌宠形态',[(k,item[0]) for k,item in VIEWS.items()],w.view,shape)
         def resize(height):
             if w.pet:w.set_size(height);self.place_clear()
@@ -186,8 +242,9 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         combo('大小',[(h,t) for t,h in sizes.items()],w.pet_height,resize)
         def switch(value):
             w.set_auto(value);view.setCurrentIndex(view.findData(w.view));follow.setEnabled(w.view=='full')
-        auto=self.check(v,'忙时切到桌前',w.companion.auto,switch)
-        self.check(v,'自主活动',w.companion.lively,w.set_lively)
+        auto=self.check(v,'自动切换 · 忙时工作，闲时离桌',w.companion.auto,switch)
+        auto.setToolTip('取消勾选可固定当前形态。自动模式下选桌前工作，空闲约 45 秒后离桌。')
+        self.check(v,'自主活动 · 散步、看电视、睡觉',w.companion.lively,w.set_lively)
         self.check(v,'键鼠联动 · 桌前显示按键位置',w.linked,w.set_linked)
         follow=self.check(v,'点击后走到落点旁 · 仅全身',w.follow,w.set_follow);follow.setEnabled(w.view=='full')
         self.check(v,'鼠标停稳后回应一次',w.hover_enabled,w.set_hover)

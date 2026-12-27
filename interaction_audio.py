@@ -18,6 +18,7 @@ class Bank(QObject):
         super().__init__(owner)
         self.owner=owner;self.provider=provider;self.ready.connect(self.finish)
         self.batch=deque();self.total=0;self.active=None;self.latest=None
+        self.prefix_waiter=None
         self.closed=False;self.error='';self.retry_after=0.;self.batch_ref=None
 
     @property
@@ -31,6 +32,23 @@ class Bank(QObject):
             except (OSError,ValueError):pass
         return self.owner.book.audio(self.provider.LABEL,ref,text)
 
+    def needs_prefix(self):
+        ref=self.provider.selected();prefix=self.owner.identity().prefix()
+        return bool(self.owner.book.path and ref and prefix and not self.cached(ref,prefix))
+
+    def prefix_pending(self,ref,prefix):
+        return self.active==(ref,prefix) or self.batch_ref==ref and prefix in self.batch
+
+    def offer_prefix(self,parent):
+        ref=self.provider.selected();prefix=self.owner.identity().prefix()
+        if not self.needs_prefix() or self.provider.SENSITIVE.search(prefix):return False
+        if self.prefix_pending(ref,prefix):return True
+        if not self.provider.confirm(parent,prefix,ref):return False
+        if ref!=self.provider.selected() or prefix!=self.owner.identity().prefix():return False
+        if self.batch_ref!=ref:self.stop()
+        self.batch_ref=ref;self.batch.appendleft(prefix);self.total+=1
+        self.error='';self.retry_after=0.;self.next();return True
+
     def missing(self):
         ref=self.provider.selected()
         if not ref:return []
@@ -41,6 +59,7 @@ class Bank(QObject):
         return [s for s in dict.fromkeys(texts) if s and not self.provider.SENSITIVE.search(s) and not self.cached(ref,s)]
 
     def stop(self):
+        self.prefix_waiter=None
         self.batch.clear();self.total=0;self.latest=None;self.batch_ref=None
 
     def close(self):
@@ -100,6 +119,9 @@ class Bank(QObject):
         if audio and self.owner.book.path:
             try:self.owner.book.store_audio(self.provider.LABEL,ref,text,audio)
             except (OSError,ValueError):error='语音缓存写入失败'
+        if self.prefix_waiter and self.prefix_waiter[:2]==(ref,text):
+            callback=self.prefix_waiter[2];self.prefix_waiter=None
+            if self.provider.selected()==ref:callback(audio,error)
         if self.latest and self.latest[:2]==(ref,text):
             callback=self.latest[2];self.latest=None
             if self.provider.selected()==ref:callback(audio,error)

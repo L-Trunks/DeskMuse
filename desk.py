@@ -223,6 +223,7 @@ class Desk(QWidget):
         self.next_input_check = self.next_hold_check = 0.
         self.keyboard_recent = self.keyboard_error = 0.
         self.linked = True
+        self.stroll_home = None
         self.follow = False
         self.destination = None
         self.dragging = False
@@ -320,14 +321,40 @@ class Desk(QWidget):
         _, width, base = VIEWS[self.view]
         return round(width*height/248), round(base*height/248)
 
+    def finish_stroll(self):
+        if self.stroll_home is not None:
+            self.move(bounded(self.work_area(self.stroll_home),self.size(),self.stroll_home))
+            self.stroll_home=None
+
+    def stroll(self,now):
+        c=self.companion
+        if self.view!='full' or c.stroll_start is None or self.drag is not None:
+            self.finish_stroll();return 0
+        if self.stroll_home is None:
+            self.stroll_home=self.pos()
+            area=self.work_area();left=area.left()-self.x();right=area.right()+1-self.width()-self.x()
+            reach=min(260,round(self.width()*1.65))
+            self.stroll_span=min(reach,right) if right>=-left else max(-reach,left)
+        u=min(1.,max(0.,(now-c.stroll_start)/(c.until-c.stroll_start)))
+        x=self.stroll_home.x()+round(self.stroll_span*math.sin(math.pi*u)**2)
+        dx=x-self.x()
+        self.rig.running=False
+        if dx:
+            self.rig.facing=1 if dx>0 else -1
+            self.move(x,self.stroll_home.y())
+        return abs(dx)*248/self.pet_height
+
     def set_view(self, view, automatic=False):
         if view not in VIEWS:
             raise ValueError('Unknown pet view')
         if not automatic:
-            self.companion.auto = False
+            if view!='work':self.companion.auto=False
             self.companion.reset(time.monotonic())
+            self.companion.desk_selected=view=='work'
+            self.companion.working=self.companion.auto and view=='work'
         if automatic and self.mail and self.mail.bubble.isVisible() and self.mail.bubble.visible_rows and self.mail.bubble.visible_rows[-1].kind=='gesture':
             return
+        self.finish_stroll()
         self.set_lights(False)
         self.cancel_line()
         self.view = view
@@ -341,6 +368,7 @@ class Desk(QWidget):
             self.set_size(self.pet_height)
 
     def set_size(self, height):
+        self.finish_stroll()
         anchor = self.geometry().bottomRight()
         area = self.work_area()
         self.pet_height = height
@@ -352,6 +380,7 @@ class Desk(QWidget):
     def pet_mode(self, enabled):
         if enabled == self.pet:
             return
+        self.finish_stroll()
         if self.pet:
             self.pet_pos = self.pos()
         elif self.isVisible():
@@ -413,6 +442,7 @@ class Desk(QWidget):
 
 
     def hideEvent(self, event):
+        self.finish_stroll()
         self.cancel_line()
         if self.mail:
             self.mail.silence();self.mail.panel.hide()
@@ -471,7 +501,7 @@ class Desk(QWidget):
     def set_linked(self, enabled):
         if not enabled:
             self.set_lights(False)
-            if self.companion.working and self.view=='work':
+            if self.companion.working and not self.companion.desk_selected and self.view=='work':
                 self.set_view('full',automatic=True)
             self.companion.reset(time.monotonic())
         self.pointer = QCursor.pos()
@@ -505,6 +535,7 @@ class Desk(QWidget):
             if self.geometry().contains(cursor) or self.drag is not None:
                 return
             if self.follow and self.view == 'full':
+                self.stroll_home=None
                 self.destination = follow_target(self.work_area(cursor), self.size(), cursor)
         now = time.monotonic()
         self.companion.signal(kind,now)
@@ -529,6 +560,8 @@ class Desk(QWidget):
         if not self.companion.lively and self.mood=='平静' and (frame.icon in ('sleep','wake') or not frame.icon):
             frame = type(frame)()
         attention = self.companion.pose
+        if self.view=='full' and attention in (2,16) and frame.icon=='sleep':
+            return type(frame)()
         if self.view=='work':
             frame.down = 0.
             if frame.icon=='typing':
@@ -546,6 +579,7 @@ class Desk(QWidget):
 
     def set_auto(self, enabled):
         self.companion.auto = enabled
+        self.companion.desk_selected=False
         self.companion.reset(time.monotonic())
         self.companion.working = enabled and self.view == 'work'
         if enabled and self.view=='head':
@@ -559,7 +593,7 @@ class Desk(QWidget):
         now = time.monotonic()
         self.companion.interrupt(now,3)
         self.rig.manual = slot
-        self.rig.until = now + (8 if slot in (7,8,12) else 4 if slot in (13,15) else 2.6)
+        self.rig.until = now + (12 if slot in (16,17) else 8 if slot in (7,8,12) else 4 if slot in (13,15) else 2.6)
         self.timer.start(33)
         self.update()
 
@@ -639,7 +673,7 @@ class Desk(QWidget):
             return
         if self.hover_out is not None and now-self.hover_out>=.45:self.hover_fired=False
         self.hover_out=None
-        if not self.hover_enabled or self.drag is not None or self.destination is not None or self.voice_dialog or not self.pet:
+        if not self.hover_enabled or self.drag is not None or self.destination is not None or self.stroll_home is not None or self.voice_dialog or not self.pet:
             self.hover_origin=None;return
         if self.hover_fired:
             # Staying on one spot never loops. A deliberate move to a new part is a new visit.
@@ -684,6 +718,11 @@ class Desk(QWidget):
         # Normalize full-body zones to the visible height of the current pose, including sitting.
         slot=self.pose_slot(time.monotonic())
         height={7:139,8:195,6:238}.get(slot,233)
+        if slot==17:return 'crown' if u<.43 else 'shoulder'
+        if slot==16:
+            if v<.47:return 'crown'
+            if v<.59:return 'cheek'
+            return 'hand' if v<.75 else 'feet'
         relative=1-(243-v*250)/height
         distance=abs(u-.5)
         points=self.puppet.points['0']
@@ -716,7 +755,7 @@ class Desk(QWidget):
         return bool(self.mic or self.busy or (self.audio and self.audio is not self.reaction_audio))
 
     def cancel_line(self):
-        self.line_ticket+=1;self.bank.latest=None
+        self.line_ticket+=1;self.bank.latest=None;self.bank.prefix_waiter=None
         self.response.end_speech()
         self.line_timer.stop();self.line_due=None;self.followup=None
         self.hover_origin=None;self.hover_anchor=None;self.last_physical_zone=None;self.drag_speaks=False
@@ -774,12 +813,14 @@ class Desk(QWidget):
             if not chat:status('正在播报其他消息')
             return
         if not ref:status('仅文字 · 请在设置中选择音色');return
+        prefix=role.prefix() if not custom else ''
+        intro=self.bank.cached(ref,prefix) if prefix else None
         def start(data,error=''):
             if ticket!=self.line_ticket or self.bank.closed or not visible() or self.pet==chat:return
             if not data:status(error or '配音不可用');return
             if not self.mail.allow_interaction_audio() or self.talking() or self.mail.cue or self.voice_dialog:
                 status('本次未播放');return
-            if not custom:data=persona.join_voice(self.book.audio(speech.LABEL,ref,role.prefix()),data)
+            if intro:data=persona.join_voice(intro,data)
             if self.audio is not None and self.audio is self.reaction_audio:self.audio.stop()
             self.play(data);self.reaction_audio=self.audio
             if self.audio is None:
@@ -791,14 +832,39 @@ class Desk(QWidget):
             length=len(self.pcm)/32000;now=time.monotonic()
             bubble.until=max(bubble.until,now+length+2.2)
             self.response.speak(key,now,length)
-        phrase=text if custom else base
-        data=self.bank.cached(ref,phrase)
-        if data:start(data);return
-        if custom:
-            status('尚未配音 · 设置 → 语音与音色');return
-        if not self.bank.request(ref,phrase,start):
-            status('配音暂不可用，请稍后重试');return
-        status('正在准备语音…',True)
+        def play_phrase():
+            phrase=text if custom else base
+            data=self.bank.cached(ref,phrase)
+            if data:start(data);return
+            if custom:
+                status('尚未配音 · 设置 → 语音与音色');return
+            if not self.bank.request(ref,phrase,start):
+                status('配音暂不可用，请稍后重试');return
+            status('正在准备语音…',True)
+        if not prefix or intro:
+            play_phrase();return
+
+        def prefix_ready(data,error):
+            nonlocal intro
+            if ticket!=self.line_ticket or not visible() or self.pet==chat:return
+            if not data or error:status(error or '称呼配音失败');return
+            intro=data;play_phrase()
+        def wait_for_prefix():
+            self.bank.prefix_waiter=(ref,prefix,prefix_ready)
+            status('正在给称呼配音…',True)
+        def authorize():
+            if self.voice_dialog or ticket!=self.line_ticket or not visible() or speech.selected()!=ref:return
+            self.voice_dialog=True;self.sync_input()
+            try:accepted=self.bank.offer_prefix(self)
+            finally:self.voice_dialog=False;self.sync_input()
+            if ticket!=self.line_ticket or not visible():return
+            if accepted:wait_for_prefix()
+            else:status('称呼尚未配音 · 本次仅显示文字')
+        if self.bank.prefix_pending(ref,prefix):wait_for_prefix()
+        elif chat:status('称呼未配音 · 人设与台词 → 给称呼配音')
+        else:
+            status('称呼未配音 · 点气泡确认配音并朗读')
+            bubble.on_voice_click=authorize
 
     def touch(self, zone, pos, now):
         side = -1 if pos.x()<self.width()/2 else 1
@@ -841,6 +907,7 @@ class Desk(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.stroll_home=None
             self.hover_fired=True;self.hover_origin=None;self.hover_anchor=QPoint(event.pos());self.hover_out=None
             self.pressed_zone=self.hit_zone(event.pos()) if self.pet else 'body'
             self.destination = None
@@ -913,6 +980,9 @@ class Desk(QWidget):
             for key,(label,_,_) in VIEWS.items():
                 item=views.addAction(label,lambda checked=False,key=key:self.set_view(key))
                 item.setCheckable(True);item.setChecked(self.view==key)
+            views.addSeparator()
+            auto=views.addAction('自动切换 · 忙时工作，闲时离桌')
+            auto.setCheckable(True);auto.setChecked(self.companion.auto);auto.toggled.connect(self.set_auto)
             link=menu.addAction('键鼠联动 · 敲键并亮灯')
             link.setCheckable(True);link.setChecked(self.linked);link.toggled.connect(self.set_linked)
             menu.setToolTipsVisible(True)
@@ -1116,7 +1186,7 @@ class Desk(QWidget):
                 if self.linked and not self.hands.active and self.drag is None:
                     self.hands.place(*self.screen_target(cursor))
                 self.hands.advance(now,dt)
-        distance = 0
+        distance = self.stroll(now) if self.pet else 0
         if self.destination is not None:
             delta = self.destination - self.pos()
             length = math.hypot(delta.x(), delta.y())
@@ -1162,7 +1232,7 @@ class Desk(QWidget):
             self.rig.advance(dt, self.gaze, self.vertical, frame, distance)
             moving |= self.rig.walking > .01 or abs(self.rig.hair-self.rig.yaw) > .02
             moving |= frame.mood == '专注' or self.rig.until > now
-            if (self.destination is not None or self.lights.active or self.rig.blink or self.hands.active
+            if (self.stroll_home is not None or self.destination is not None or self.lights.active or self.rig.blink or self.hands.active
                     or self.rig.until>now or self.dragging or frame.zone or abs(self.rig.cloth)>.012
                     or self.rig.transition and self.view == 'full'):
                 interval = 17

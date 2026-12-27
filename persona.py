@@ -82,10 +82,12 @@ def check_scenes(scenes):
 class Book:
     def __init__(self,path):
         self.path=path;self.people={};self.custom={};self.shared=('','');self.bags={};self.broken=False
+        self.saved_bytes=None
         if not path or not path.exists():return
         try:
             if path.stat().st_size>1024*1024:raise ValueError()
-            doc=json.loads(path.read_bytes());shared=doc['user'];roles=doc['actors']
+            self.saved_bytes=path.read_bytes()
+            doc=json.loads(self.saved_bytes);shared=doc['user'];roles=doc['actors']
             common=Identity(*shared) if isinstance(shared,list) and len(shared)==2 else None
             if common is None or not isinstance(roles,dict):raise ValueError()
             people={};custom={}
@@ -101,16 +103,27 @@ class Book:
 
     def lines(self,actor):return {k:list(v) for k,v in self.custom.get(actor,{}).items()}
 
-    def save(self,actor,role,scenes):
+    def configured(self,actor):
+        r=self.get(actor)
+        return bool(r.pet or r.tone!='自然')
+
+    def save(self,actor,role,scenes,*,sync=(),replace=False):
         if self.broken:raise ValueError('本机人设文件不可读，已保留原文件，请先检查。')
         people=dict(self.people);people[actor]=role
         custom=dict(self.custom);custom[actor]=check_scenes(scenes)
         shared=role.call,role.user
+        for name in sync:
+            if name==actor or (not replace and self.configured(name)):continue
+            people[name]=Identity(*shared,self.get(name).alias,role.pet,role.tone)
+            custom.setdefault(name,{})
         if self.path:
             doc={'user':shared,'actors':{a:dict(alias=r.alias,pet=r.pet,tone=r.tone,scenes=custom[a]) for a,r in people.items()}}
             data=json.dumps(doc,ensure_ascii=False).encode('utf8')
+            if (self.path.read_bytes() if self.path.exists() else None)!=self.saved_bytes:
+                raise ValueError('本机人设已在其他窗口更新，请重启桌宠后再保存。')
             self.path.parent.mkdir(parents=True,exist_ok=True);file=QSaveFile(str(self.path))
             if not file.open(QIODevice.WriteOnly) or file.write(data)!=len(data) or not file.commit():raise OSError('保存人设失败。')
+            self.saved_bytes=data
         self.people,self.custom,self.shared=people,custom,shared;self.bags.clear()
 
     def pick(self,actor,key):
@@ -186,6 +199,7 @@ def generate_prompt(key):
 
 class Editor(QDialog):
     ready=pyqtSignal(str,object,object)
+    sync_requested=pyqtSignal()
     def __init__(self,owner,speech):
         super().__init__(owner,Qt.Dialog|Qt.WindowCloseButtonHint)
         self.owner=owner;self.speech=speech;self.actor=owner.actor.info['name'];self.book=owner.book
@@ -231,7 +245,9 @@ QLabel#preview {background:#f7eded;border-radius:10px;padding:10px;color:#613348
         r=QHBoxLayout();b.addLayout(r);label(r,'光标所在行','muted');r.addStretch();self.record_btn=action(r,'给这句配音',self.record_line)
         label(b,'保存后可一次补齐当前音色的配音。未确认发送的专属台词只显示文字。','muted')
         self.hint=label(outer,'','muted');self.hint.setMinimumHeight(38)
-        footer=QHBoxLayout();outer.addLayout(footer);action(footer,'重置当前角色',self.reset_role);footer.addStretch();action(footer,'取消',self.reject);self.save_btn=action(footer,'保存',self.save);self.save_btn.setObjectName('go')
+        footer=QHBoxLayout();outer.addLayout(footer);action(footer,'重置当前角色',self.reset_role)
+        self.sync_btn=action(footer,'同步到其他角色…',self.sync_requested.emit)
+        footer.addStretch();action(footer,'取消',self.reject);self.save_btn=action(footer,'保存',self.save);self.save_btn.setObjectName('go')
         self.scene.currentIndexChanged.connect(self.change_scene);self.script.setPlainText('\n'.join(self.drafts.get(self.key,[])))
         for signal in (self.call.textChanged,self.alias.textChanged,self.tone.currentTextChanged,self.user.textChanged,self.pet.textChanged,self.script.textChanged,self.script.cursorPositionChanged,self.tabs.currentChanged):signal.connect(self.refresh)
         self.ready.connect(self.complete);self.refresh()
@@ -267,7 +283,7 @@ QLabel#preview {background:#f7eded;border-radius:10px;padding:10px;color:#613348
         self.hint.setText('已在草稿中重置当前角色。保存后生效，取消可撤销。')
 
     def start(self,kind,work):
-        self.waiting=True;self.tabs.setEnabled(False);self.save_btn.setEnabled(False)
+        self.waiting=True;self.tabs.setEnabled(False);self.save_btn.setEnabled(False);self.sync_btn.setEnabled(False)
         self.hint.setText('正在生成台词…' if kind=='lines' else '正在合成语音…')
         def run():
             try:value=work();error=None
@@ -315,7 +331,7 @@ QLabel#preview {background:#f7eded;border-radius:10px;padding:10px;color:#613348
 
     def complete(self,kind,value,error):
         if not self.isVisible():return
-        self.waiting=False;self.tabs.setEnabled(True);self.save_btn.setEnabled(True)
+        self.waiting=False;self.tabs.setEnabled(True);self.save_btn.setEnabled(True);self.sync_btn.setEnabled(True)
         if error:self.hint.setText(error);return
         try:
             if kind=='lines':
@@ -325,10 +341,10 @@ QLabel#preview {background:#f7eded;border-radius:10px;padding:10px;color:#613348
                 self.book.store_audio(*value);self.owner.stop();self.owner.play(value[-1]);self.hint.setText('已另存此句语音。保存人设后，互动将自动使用。')
         except (ValueError,OSError) as exc:self.hint.setText(str(exc) if isinstance(exc,ValueError) else '本机语音保存失败。')
 
-    def save(self):
-        if self.waiting:return
+    def save(self,*,sync=(),replace=False):
+        if self.waiting:return False
         try:
             self.drafts[self.key]=parse_lines(self.script.toPlainText())
-            self.book.save(self.actor,self.role(),self.drafts)
-        except (ValueError,OSError) as exc:self.hint.setText(str(exc) if isinstance(exc,ValueError) else '本机人设保存失败。');return
-        self.accept()
+            self.book.save(self.actor,self.role(),self.drafts,sync=sync,replace=replace)
+        except (ValueError,OSError) as exc:self.hint.setText(str(exc) if isinstance(exc,ValueError) else '本机人设保存失败。');return False
+        self.accept();return True
