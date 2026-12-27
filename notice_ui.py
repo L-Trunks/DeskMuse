@@ -432,7 +432,8 @@ class Mailbox(QObject):
         w=self.owner
         return not (self.stopped or self.paused or w.isMinimized() or not w.isVisible())
     def allow_interaction_audio(self):
-        return self.interaction and self.can_show() and n.can_speak(time.localtime().tm_hour) and (not self.live or unlocked())
+        # Quiet hours apply to unsolicited notification sounds, not user interactions.
+        return self.interaction and self.can_show() and (not self.live or unlocked())
     def accept(self,item):
         if self.stopped or not self.box.add(item):return
         self.update_count()

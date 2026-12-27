@@ -62,3 +62,19 @@ class SettingsAndHover(unittest.TestCase):
             finally:d.reject()
         QTimer.singleShot(50,inspect);settings.trigger();self.assertEqual(results,[0,True,QLineEdit.Password,False,6]);self.assertTrue(w.lights.enabled)
         w.pet_mode(False);self.assertIn('设置',[b.text() for b in w.findChildren(QPushButton) if b.isVisible()])
+
+    def test_explicit_interactions_work_at_night_but_notifications_stay_quiet(self):
+        import notices
+        w=self.w;m=w.mail;m.live=True
+        with patch('notice_ui.unlocked',return_value=True),patch('notices.can_speak',return_value=False), \
+                patch.object(desk.speech,'selected',return_value='fixture'),patch.object(w.bank,'cached',return_value=b'audio'), \
+                patch.object(w,'play') as play,patch.object(desk.speech,'synthesize') as online:
+            m.accept(notices.windows('night',time.time(),'日历','明天','回顾'))
+            self.assertIsNone(m.cue);m.pump();play.assert_not_called();m.bubble.dismiss()
+            w.fixed_line('crown');self.assertEqual(play.call_count,1)
+            w.pet_mode(False);w.fixed_line('hello',chat=True);self.assertEqual(play.call_count,2)
+            m.change('interaction',False);w.fixed_line('hello',chat=True);self.assertEqual(play.call_count,2)
+            m.change('interaction',True);w.fixed_line('hello',chat=True);self.assertEqual(play.call_count,3)
+            with patch('notice_ui.unlocked',return_value=False):w.fixed_line('hello',chat=True)
+            self.assertEqual(play.call_count,3);online.assert_not_called()
+            w.close_chat()

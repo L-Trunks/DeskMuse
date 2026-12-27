@@ -41,7 +41,7 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         self.pack=button(w.bank.title(),self.prepare)
         self.voice.layout().addWidget(self.pack)
         if w.mail:
-            self.check(self.voice.layout(),'互动语音 · 8–23 时',w.mail.interaction,lambda value:w.mail.change('interaction',value))
+            self.check(self.voice.layout(),'互动语音 · 触摸和内置对话（全天）',w.mail.interaction,lambda value:w.mail.change('interaction',value))
             if w.mail.bubble.status:
                 issue=label('上次互动 · '+w.mail.bubble.status,'muted');issue.setWordWrap(True)
                 self.voice.layout().addWidget(issue)
