@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlsplit
 from PyQt5.QtCore import Qt,QSettings
 from PyQt5.QtWidgets import (QComboBox,QDialog,QLabel,QLineEdit,QMessageBox,QPushButton,
-                             QVBoxLayout,QHBoxLayout)
+                             QVBoxLayout,QHBoxLayout,QCheckBox)
 import dialogue
 
 MODES={'chat':('OpenAI · Chat Completions','/chat/completions'),
@@ -83,6 +83,22 @@ def current():
     return Profile(p.value('protocol','',type=str),p.value('base','',type=str),p.value('model','',type=str),p.value('keyed',False,type=bool))
 
 
+def direct_scope(owner,config):
+    provider=owner.bank.provider
+    if config is None:
+        config=Profile('chat',f'http://127.0.0.1:{owner.port}/v1',owner.model)
+    values=[config.mode,config.url,config.model,config.keyed,provider.LABEL,provider.selected()]
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
+
+
+def direct_allowed(owner,config):
+    return prefs().value('directScope','',type=str)==direct_scope(owner,config)
+
+
+def clear_direct():
+    p=prefs();p.setValue('directScope','');p.sync()
+
+
 def decode(mode,body):
     try:
         if mode=='chat':return dialogue.decode(body)
@@ -148,6 +164,7 @@ class Settings(QDialog):
         note('对话模型','heading')
         try:self.old=current()
         except ValueError:self.old=None
+        self.owner=owner
         self.local=('chat',f'http://127.0.0.1:{owner.port}/v1',owner.model)
         self.presets=[('本机服务',self.local),('DeepSync / 自定义服务',('chat','','')),
                       ('OpenAI',('responses','https://api.openai.com/v1','')),
@@ -160,18 +177,23 @@ class Settings(QDialog):
         note('服务地址 · Base URL');self.base=add(QLineEdit());self.base.setPlaceholderText('https://服务域名/v1 或完整接口地址')
         note('模型 ID');self.model=add(QLineEdit());self.model.setPlaceholderText('请填写服务商提供的模型名')
         note('对话 API Key');self.key=add(QLineEdit());self.key.setEchoMode(QLineEdit.Password);self.key.setMaxLength(1000)
-        self.hint=note('','muted');self.hint.setMinimumHeight(48)
+        self.direct=QCheckBox('发送对话和朗读回复时不再确认');self.direct.setMinimumHeight(36);layout.addWidget(self.direct)
+        note('对话会带上人设和最近对话，服务商可能计费。启用在线语音时，回复会发给当前语音服务。更换接口、模型或音色后需重新勾选。','muted')
+        self.hint=note('','muted');self.hint.setMinimumHeight(40)
         foot=QHBoxLayout();layout.addLayout(foot);foot.addStretch()
         for title,fn in [('取消',self.reject),('保存',self.save)]:
             b=QPushButton(title);b.setMinimumHeight(38);b.setAutoDefault(False);b.clicked.connect(fn);foot.addWidget(b)
             if title=='保存':b.setObjectName('go')
         self.provider.currentIndexChanged.connect(self.fill);self.base.textChanged.connect(self.destination_changed)
-        self.protocol.currentIndexChanged.connect(self.destination_changed);self.fill(0)
+        self.protocol.currentIndexChanged.connect(self.destination_changed)
+        self.model.textChanged.connect(lambda:self.direct.setChecked(False))
+        self.fill(0);self.direct.setChecked(direct_allowed(owner,self.old))
 
     def fill(self,index):
         mode,base,model=self.presets[index][1];self.protocol.setCurrentIndex(self.protocol.findData(mode))
-        self.base.setText(base);self.model.setText(model);self.destination_changed()
+        self.base.setText(base);self.model.setText(model);self.destination_changed(index)
     def destination_changed(self,*unused):
+        self.direct.setChecked(False if unused else direct_allowed(self.owner,self.old))
         self.key.clear();self.key.setPlaceholderText('密钥只保存在本机 Windows 凭据管理器')
         try:url=endpoint(self.protocol.currentData(),self.base.text().strip())
         except ValueError:self.hint.setText('请按服务商文档填写地址和模型 ID，不要把密钥写进网址。');return
@@ -188,4 +210,6 @@ class Settings(QDialog):
             if key:save_key(cfg.url,key)
         except ValueError as error:self.hint.setText(str(error));return
         p=prefs();p.setValue('protocol',mode);p.setValue('base',base);p.setValue('model',model);p.setValue('keyed',cfg.keyed)
-        p.setValue('custom',cfg.keyed or (mode,base,model)!=self.local);p.sync();self.key.clear();self.accept()
+        p.setValue('custom',cfg.keyed or (mode,base,model)!=self.local)
+        p.setValue('directScope',direct_scope(self.owner,cfg) if self.direct.isChecked() else '')
+        p.sync();self.key.clear();self.accept()

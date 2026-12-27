@@ -42,6 +42,9 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         self.voice.layout().addWidget(self.pack)
         if w.mail:
             self.check(self.voice.layout(),'互动语音 · 8–23 时',w.mail.interaction,lambda value:w.mail.change('interaction',value))
+            if w.mail.bubble.status:
+                issue=label('上次互动 · '+w.mail.bubble.status,'muted');issue.setWordWrap(True)
+                self.voice.layout().addWidget(issue)
         self.before=w.identity(),w.book.lines(w.actor.info['name']);self.prior=speech.selected()
         self.api.base.setAccessibleName('服务器地址 Base URL');self.api.key.setAccessibleName('对话 API Key')
         for l in self.api.findChildren(QLabel):
@@ -164,12 +167,13 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         elif index==1:
             if hasattr(self.voice,'key'):self.voice.key.clear()
             changed=self.prior!=self.speech.selected();self.prior=self.speech.selected()
-            if changed:w.bank.stop();self.review=True
+            if changed:
+                w.bank.stop();self.review=True;self.api.direct.setChecked(False)
+                chat_api.clear_direct()
             self.pack.setText(w.bank.title())
             if self.voice.audition:self.preview=True;self.accept();return
         else:
             w.history=[];w.pending='';w.select_mood('平静');role=w.identity()
-            w.say(role.format_default('我是'+(role.alias or w.actor.info['name'])+'，以后就这样陪你。'))
             after=role,w.book.lines(w.actor.info['name'])
             if self.before!=after:w.bank.stop();self.review=True;self.before=after
         self.saved()

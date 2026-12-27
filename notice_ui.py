@@ -133,7 +133,7 @@ class Bubble(QWidget):
         if not self.mail.can_show() or self.mail.panel.isVisible():return
         if self.visible_rows and self.visible_rows[-1].kind!='gesture':return
         self.status='';self.waiting=False;self.on_voice_click=None
-        self.setToolTip('停留可继续阅读 · 右键收起')
+        self.setToolTip('');self.setAccessibleName(name+'，'+text)
         now=time.monotonic()
         # Reusing an open speech balloon must not replay its transparent first frame.
         self.start=now-.5 if self.isVisible() else now
@@ -143,13 +143,19 @@ class Bubble(QWidget):
 
     def voice_status(self,status='',waiting=False):
         if not self.visible_rows or self.visible_rows[-1].kind!='gesture':return
+        # Keep diagnostics for the voice settings. They must not resize or redraw dialogue text.
         self.status=status;self.waiting=waiting
         self.until=max(self.until,time.monotonic()+(3 if status else 2))
         self.relocate();self.update()
 
+    def offer_voice(self,callback):
+        self.on_voice_click=callback
+        self.setAccessibleName('给称呼配音并朗读');self.setCursor(Qt.PointingHandCursor)
+        self.relocate();self.update()
+
     def push(self,item):
         self.end_reply()
-        self.pressed=None;self.setToolTip('点击该条打开来源 · 右键收起')
+        self.pressed=None;self.setAccessibleName('打开消息来源');self.setToolTip('点击该条打开来源 · 右键收起')
         now=time.monotonic();self.start=now;self.until=now+9
         self.visible_rows=(self.visible_rows+[item])[-3:]
         self.relocate();self.show();self.step()
@@ -160,15 +166,15 @@ class Bubble(QWidget):
         self.stem=round(w.width()*{'work':.35,'full':.24,'head':.21}[w.view]) if w.pet else 72
         if self.visible_rows and self.visible_rows[-1].kind=='gesture':
             row=self.visible_rows[-1]
-            width=fit(max(QFontMetrics(font(12)).horizontalAdvance(self.status)+52,QFontMetrics(font(15)).horizontalAdvance(row.line)+46,
-                          QFontMetrics(font(13,True)).horizontalAdvance(row.source)+54),152,316)
+            width=fit(max(QFontMetrics(font(15)).horizontalAdvance(row.line)+46,
+                          QFontMetrics(font(13,True)).horizontalAdvance(row.source)+54+(24 if self.on_voice_click else 0)),152,316)
             count=len(lines(row.line,font(15),width-36,4))
-            rect,self.left,self.tail=bubble_rect(area,mouth,width+self.stem,72+21*(count-1)+(20 if self.status else 0),left)
+            rect,self.left,self.tail=bubble_rect(area,mouth,width+self.stem,72+21*(count-1),left)
         else:rect,self.left,self.tail=bubble_rect(area,mouth,324+self.stem,16+len(self.visible_rows)*79,left)
         if rect!=self.geometry():self.setGeometry(rect)
 
     def dismiss(self):
-        self.clock.stop();self.pressed=None;self.on_voice_click=None;self.visible_rows.clear();self.hovered=False;self.status='';self.waiting=False;self.hide()
+        self.clock.stop();self.pressed=None;self.on_voice_click=None;self.visible_rows.clear();self.hovered=False;self.waiting=False;self.hide()
 
     def step(self):
         now=time.monotonic()
@@ -203,7 +209,8 @@ class Bubble(QWidget):
     def mouseReleaseEvent(self,event):
         item,self.pressed=self.pressed,None
         if event.button()==Qt.LeftButton and self.on_voice_click and self.rect().contains(event.pos()):
-            callback=self.on_voice_click;self.on_voice_click=None;callback();return
+            callback=self.on_voice_click;self.on_voice_click=None
+            self.setAccessibleName(self.visible_rows[-1].line);self.update();callback();return
         if event.button()==Qt.LeftButton and item is not None and self.row_at(event.pos()) is item:
             self.mail.activate(item)
 
@@ -228,7 +235,15 @@ class Bubble(QWidget):
             color='#af3a40' if item.kind=='job.failed' else accent
             p.setPen(Qt.NoPen);p.setBrush(QColor(color));p.drawEllipse(QPointF(start+3,y+13),3,3)
             op=links.action(item)
-            reserve=14 if gesture else 153 if op else 72
+            if gesture and self.on_voice_click:
+                p.save();p.translate(right-25,y+13)
+                speaker=QPainterPath();speaker.moveTo(-8,-3);speaker.lineTo(-5,-3);speaker.lineTo(0,-7)
+                speaker.lineTo(0,7);speaker.lineTo(-5,3);speaker.lineTo(-8,3);speaker.closeSubpath()
+                p.fillPath(speaker,QColor(color));p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(color),1.6,Qt.SolidLine,Qt.RoundCap))
+                for r in (4,8):p.drawArc(QRectF(-r,-r,2*r,2*r),-45*16,90*16)
+                p.restore()
+            reserve=(38 if self.on_voice_click else 14) if gesture else 153 if op else 72
             p.setFont(font(13,True));p.setPen(QColor(color));p.drawText(start+13,y+18,p.fontMetrics().elidedText(item.source,Qt.ElideRight,space-reserve))
             if op:
                 p.setFont(font(12,True));p.drawText(QRect(right-155,y+2,91,22),Qt.AlignRight|Qt.AlignVCenter,op.label)
@@ -238,8 +253,6 @@ class Bubble(QWidget):
             text=item.line.removeprefix(n.clip(item.source,14)+' 提醒你：')
             for j,line in enumerate(lines(text,p.font(),space,4 if item.kind=='gesture' else 2)):
                 p.drawText(start,y+41+21*j,line)
-            if gesture and self.status:
-                p.setFont(font(12));p.setPen(QColor(SUB));p.drawText(start,h-17,p.fontMetrics().elidedText(self.status,Qt.ElideRight,space))
         p.end()
 
 

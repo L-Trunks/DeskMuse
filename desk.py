@@ -3,7 +3,7 @@ import argparse,io,json,math,sys,threading,time,wave
 from pathlib import Path
 from PyQt5.QtCore import Qt,QPointF,QRectF,QTimer,QBuffer,QByteArray,QIODevice,pyqtSignal
 from PyQt5.QtGui import QColor,QImage,QPainter,QPainterPath,QPen,QBrush,QLinearGradient,QCursor,QFont,QIcon,QPixmap
-from PyQt5.QtWidgets import (QApplication,QWidget,QPushButton,QLineEdit,QLabel,QVBoxLayout,QHBoxLayout,QDialog,QMenu,QMessageBox)
+from PyQt5.QtWidgets import (QApplication,QWidget,QPushButton,QLineEdit,QLabel,QVBoxLayout,QHBoxLayout,QDialog,QMenu,QMessageBox,QSystemTrayIcon)
 from PyQt5.QtMultimedia import QAudioInput,QAudioOutput,QAudioFormat,QAudioDeviceInfo,QAudio
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
@@ -195,12 +195,17 @@ def button(text,slot):
     b=QPushButton(text);b.setCursor(Qt.PointingHandCursor);b.setMinimumHeight(40);b.clicked.connect(lambda _=False:slot());return b
 
 
+RESTORE_MESSAGE=0x8000+0x4D5
+
+
 class Desk(QWidget):
     wardrobe=WARDROBE
     REPLY_GAP=2.4
     done=pyqtSignal(int,str,object)
+    quit_requested=pyqtSignal()
     def __init__(self,data,port,model):
-        super().__init__(None,Qt.Window|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint)
+        super().__init__(None,Qt.Tool|Qt.FramelessWindowHint|Qt.WindowStaysOnTopHint)
+        self.tray=None;self.direct_reply=None
         self.setAttribute(Qt.WA_TranslucentBackground);self.setWindowTitle('DeskMuse · 本地桌面搭档')
         self.setFont(QFont('Microsoft YaHei',10));self.resize(434,738);self.data=data;self.port=port;self.model=model
         self.book=persona.Book(data.parent/'personas.json' if data else None)
@@ -260,10 +265,17 @@ class Desk(QWidget):
         self.more.setToolTip('全部造型')
         bar.addWidget(self.more)
         edit=QHBoxLayout();layout.addLayout(edit);self.text=QLineEdit();self.text.setPlaceholderText('跟我说点什么…');self.text.setMaxLength(600);self.text.setMinimumHeight(40);self.text.returnPressed.connect(self.send);edit.addWidget(self.text)
-        go=button('发送',self.send);go.setObjectName('go');edit.addWidget(go)
+        self.go=button('发送',self.send);self.go.setObjectName('go');edit.addWidget(self.go)
         tools=QHBoxLayout();tools.setSpacing(5);layout.addLayout(tools);self.record=button('说话',self.toggle_mic);tools.addWidget(self.record)
-        for label,slot in [('停止',self.stop)]:tools.addWidget(button(label,slot))
+        tools.addWidget(button('停止',self.stop))
+        self.feedback=QLabel();self.feedback.setTextFormat(Qt.PlainText);self.feedback.setObjectName('muted')
+        self.feedback.setMaximumWidth(236);tools.addWidget(self.feedback);self.feedback.hide()
         self.done.connect(self.receive);self.choose(0);self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(40)
+
+    def show_error(self,message):
+        self.feedback.setToolTip(message)
+        self.feedback.setText(self.feedback.fontMetrics().elidedText(message,Qt.ElideRight,230))
+        self.feedback.show()
 
     def say(self,text):
         self.line.setToolTip(text);self.line.setText(text if len(text)<=60 else text[:57]+'…')
@@ -271,7 +283,7 @@ class Desk(QWidget):
     def select_mood(self,mood):
         self.mood=mood;self.mood_start=time.monotonic()
         self.mood_end=self.mood_start+(.57 if mood=='眨眼' else 3.5)
-        self.badge.setText(f"{self.identity().alias or self.actor.info['name']}  /  {self.actor.info['look']}     ·     {mood}")
+        self.badge.setText(f"{self.identity().alias or self.actor.info['name']}  /  {self.actor.info['look']}")
 
     def choose(self, index):
         info = WARDROBE[index]
@@ -284,6 +296,7 @@ class Desk(QWidget):
         if hasattr(self,'actor') and self.actor.info['name']!=info['name']:
             self.history=[];self.pending=''
         self.actor = Actor(info)
+        if self.tray:self.update_tray_icon()
         self.setStyleSheet(theme(self.actor))
         if self.mail:
             self.mail.panel.setStyleSheet(theme(self.actor));self.mail.update_count()
@@ -296,7 +309,7 @@ class Desk(QWidget):
             color = '#ac3861' if min(index,len(self.picks)) == i else 'transparent'
             b.setStyleSheet(f'padding:0;border:2px solid {color};border-radius:10px;background:#f2e9ef')
         role=self.identity()
-        self.say(role.format_default(f"我是{role.alias or info['name']}。双击可以和我聊天。"))
+        self.say(role.format_default(f"我是{role.alias or info['name']}，今天想聊点什么？"))
         self.update()
 
     def work_area(self, point=None):
@@ -646,10 +659,12 @@ class Desk(QWidget):
 
 
     def nativeEvent(self, event_type, message):
-        if event_type == b'windows_generic_MSG' and getattr(self, 'pet', False):
+        if event_type == b'windows_generic_MSG':
             msg = MSG.from_address(int(message))
+            if msg.message==RESTORE_MESSAGE and getattr(self,'tray',None):
+                QTimer.singleShot(0,self.show_from_tray);return True,0
             # WM_MOUSEACTIVATE: keep typing focus where it was, but deliver the pet gesture.
-            if msg.message == 0x21 and (msg.lParam >> 16) & 0xFFFF == 0x201:
+            if getattr(self,'pet',False) and msg.message == 0x21 and (msg.lParam >> 16) & 0xFFFF == 0x201:
                 return True, 3
         return super().nativeEvent(event_type, message)
 
@@ -802,33 +817,25 @@ class Desk(QWidget):
         ref=speech.selected();bubble=self.mail.bubble
         def visible():
             return chat or bool(bubble.visible_rows and bubble.visible_rows[-1].kind=='gesture' and bubble.visible_rows[-1].line==text)
-        def status(message,waiting=False):
-            if chat:self.badge.setText((role.alias or actor)+'  ·  '+message)
+        def status(message='',waiting=False):
+            if chat:bubble.status=message
             else:bubble.voice_status(message,waiting)
-        if not visible():return
-        if not self.mail.allow_interaction_audio():
-            if not chat:status('互动语音已暂停' if not self.mail.interaction else '当前静音 · 互动语音 8–23 时')
-            return
-        if self.mail.cue or self.talking():
-            if not chat:status('正在播报其他消息')
-            return
-        if not ref:status('仅文字 · 请在设置中选择音色');return
+        if not visible() or not self.mail.allow_interaction_audio() or self.mail.cue or self.talking() or not ref:return
         prefix=role.prefix() if not custom else ''
         intro=self.bank.cached(ref,prefix) if prefix else None
         def start(data,error=''):
             if ticket!=self.line_ticket or self.bank.closed or not visible() or self.pet==chat:return
             if not data:status(error or '配音不可用');return
             if not self.mail.allow_interaction_audio() or self.talking() or self.mail.cue or self.voice_dialog:
-                status('本次未播放');return
+                status();return
             if intro:data=persona.join_voice(intro,data)
             if self.audio is not None and self.audio is self.reaction_audio:self.audio.stop()
             self.play(data);self.reaction_audio=self.audio
             if self.audio is None:
                 if not chat:status('没有音频输出，请检查扬声器')
                 return
-            if chat:
-                self.select_mood(self.mood);return
-            bubble.voice_status('')
+            status()
+            if chat:return
             length=len(self.pcm)/32000;now=time.monotonic()
             bubble.until=max(bubble.until,now+length+2.2)
             self.response.speak(key,now,length)
@@ -840,7 +847,7 @@ class Desk(QWidget):
                 status('尚未配音 · 设置 → 语音与音色');return
             if not self.bank.request(ref,phrase,start):
                 status('配音暂不可用，请稍后重试');return
-            status('正在准备语音…',True)
+            status(waiting=True)
         if not prefix or intro:
             play_phrase();return
 
@@ -851,7 +858,7 @@ class Desk(QWidget):
             intro=data;play_phrase()
         def wait_for_prefix():
             self.bank.prefix_waiter=(ref,prefix,prefix_ready)
-            status('正在给称呼配音…',True)
+            status(waiting=True)
         def authorize():
             if self.voice_dialog or ticket!=self.line_ticket or not visible() or speech.selected()!=ref:return
             self.voice_dialog=True;self.sync_input()
@@ -859,12 +866,11 @@ class Desk(QWidget):
             finally:self.voice_dialog=False;self.sync_input()
             if ticket!=self.line_ticket or not visible():return
             if accepted:wait_for_prefix()
-            else:status('称呼尚未配音 · 本次仅显示文字')
+            else:status('称呼尚未配音')
         if self.bank.prefix_pending(ref,prefix):wait_for_prefix()
-        elif chat:status('称呼未配音 · 人设与台词 → 给称呼配音')
         else:
-            status('称呼未配音 · 点气泡确认配音并朗读')
-            bubble.on_voice_click=authorize
+            status('称呼未配音 · 人设与台词 → 给称呼配音')
+            if not chat:bubble.offer_voice(authorize)
 
     def touch(self, zone, pos, now):
         side = -1 if pos.x()<self.width()/2 else 1
@@ -987,8 +993,7 @@ class Desk(QWidget):
             link.setCheckable(True);link.setChecked(self.linked);link.toggled.connect(self.set_linked)
             menu.setToolTipsVisible(True)
             link.setToolTip(self.keyboard_status() if self.lights.enabled else '桌前显示按键位置，取消勾选可暂停联动')
-            menu.addSeparator();menu.addAction('收起到任务栏',self.showMinimized)
-        menu.addAction('退出桌宠',self.exit_app)
+        menu.addSeparator();menu.addAction('隐藏到托盘',self.hide_to_tray)
         menu.exec_(event.globalPos())
         menu.deleteLater()
 
@@ -999,7 +1004,7 @@ class Desk(QWidget):
         if self.data:
             self.data.parent.mkdir(exist_ok=True,parents=True)
             self.data.write_text(json.dumps(notes,ensure_ascii=False,indent=2),encoding='utf8')
-        self.stop();self.notes=notes;self.history=[];self.say('记忆卡已更新。'+self.recall())
+        self.stop();self.notes=notes;self.history=[]
 
     def settings(self,start=0):
         if self.voice_dialog:return
@@ -1020,27 +1025,79 @@ class Desk(QWidget):
     def persona_settings(self):self.settings(2)
     def preferences(self):self.settings(3)
 
+    def update_tray_icon(self):
+        icon=QPixmap(96,96);icon.fill(Qt.transparent)
+        p=QPainter(icon);p.setRenderHints(QPainter.Antialiasing|QPainter.SmoothPixmapTransform)
+        clip=QPainterPath();clip.addEllipse(QRectF(1,1,94,94));p.setClipPath(clip)
+        p.fillRect(icon.rect(),QColor('#452c45'))
+        portrait=QPixmap(str(ART/'poses'/self.actor.info['id']/'10.png'))
+        box=self.puppet.portrait_box();p.scale(96/88,96/88);p.drawPixmap(box,portrait,QRectF(portrait.rect()));p.end()
+        self.tray.setIcon(QIcon(icon));self.tray.setToolTip('DeskMuse · '+self.actor.info['name'])
+
+    def install_tray(self):
+        if self.tray:return
+        self.tray=QSystemTrayIcon(self);self.update_tray_icon()
+        menu=QMenu(self);menu.setStyleSheet(theme(self.actor))
+        toggle=menu.addAction('显示桌宠',self.toggle_visibility)
+        menu.aboutToShow.connect(lambda:toggle.setText('隐藏到托盘' if self.isVisible() else '显示桌宠'))
+        menu.addAction('打开对话',self.open_chat);menu.addAction('设置…',self.settings)
+        menu.addSeparator();menu.addAction('退出桌宠',self.exit_app)
+        self.tray.setContextMenu(menu);self.tray.activated.connect(self.tray_activated);self.tray.show()
+
+    def tray_activated(self,reason):
+        if reason in (QSystemTrayIcon.Trigger,QSystemTrayIcon.DoubleClick):self.show_from_tray()
+
+    def toggle_visibility(self):
+        if self.isVisible():self.hide_to_tray()
+        else:self.show_from_tray()
+
+    def show_from_tray(self):
+        if self.exiting:return
+        if self.isMinimized():self.showNormal()
+        if not self.isVisible():self.show()
+        self.raise_()
+        if not self.pet:self.activateWindow();self.text.setFocus()
+
+    def open_chat(self):
+        self.show_from_tray()
+        if self.pet:self.pet_mode(False)
+
+    def hide_to_tray(self):
+        if not self.pet:self.close_chat()
+        else:self.stop()
+        self.hide()
+
     def close_chat(self):
         if self.pet:return
         self.stop();self.pet_mode(True);self.hover_fired=True;self.hover_out=None
 
     def exit_app(self):
-        self.exiting=True;self.close()
+        if self.exiting:return
+        self.exiting=True
+        if self.tray:self.tray.hide()
+        self.close()
+        if self.tray:self.quit_requested.emit()
 
     def keyPressEvent(self,event):
         if not self.pet and event.key()==Qt.Key_Escape:
             self.close_chat();event.accept();return
         super().keyPressEvent(event)
 
-    def speak_line(self,text):
+    def speak_line(self,text,*,reply=False):
         ref=speech.selected()
         if not ref:return
         if speech.SENSITIVE.search(text):
-            self.say('可能含敏感信息，未发送至云端。');return
+            self.show_error('可能含敏感信息，未发送至云端。');return
         previous=self.generation
-        self.voice_dialog=True;self.sync_input()
-        try:allowed=speech.confirm(self,text,ref)
-        finally:self.voice_dialog=False;self.sync_input()
+        allowed=False
+        if reply and self.direct_reply:
+            try:cfg=chat_api.current()
+            except ValueError:return
+            allowed=self.direct_reply==chat_api.direct_scope(self,cfg) and chat_api.direct_allowed(self,cfg)
+        if not allowed:
+            self.voice_dialog=True;self.sync_input()
+            try:allowed=speech.confirm(self,text,ref)
+            finally:self.voice_dialog=False;self.sync_input()
         if allowed and previous==self.generation:
             self.work('cloud_voice',lambda:speech.synthesize(text,ref))
 
@@ -1049,9 +1106,11 @@ class Desk(QWidget):
             self.voice_settings();return
         self.stop();self.select_mood('开心')
         t='你好呀，今天有什么想聊的吗？'
-        self.say('试听 · '+t);self.speak_line(t)
+        self.say(t);self.speak_line(t)
     def work(self,kind,fn):
         generation=self.generation;self.busy=True
+        if kind=='reply':self.go.setText('…')
+        if kind=='heard':self.record.setText('识别中…')
         def execute():
             try:data=fn();tag=kind
             except Exception as error:
@@ -1070,31 +1129,31 @@ class Desk(QWidget):
             self.fixed_line(intent,chat=True);return
         try:config=chat_api.current()
         except ValueError:
-            self.say('对话接口配置无效，请点「模型」重新设置。');return
+            self.show_error('请检查设置中的对话 API。');return
+        self.direct_reply=chat_api.direct_scope(self,config) if chat_api.direct_allowed(self,config) else None
         history=list(self.history)
         context=self.identity().context(self.actor.info['name'])
         if config:
-            if not config.local or config.keyed:
+            if not self.direct_reply and (not config.local or config.keyed):
                 self.voice_dialog=True;self.sync_input()
                 try:allowed=chat_api.confirm(self,config,t,history,context)
                 finally:self.voice_dialog=False;self.sync_input()
                 if not allowed:return
-            self.say('正在等模型回复…')
             self.work('reply',lambda:chat_api.respond(config,t,history,context))
         else:
-            self.say('正在问本机模型…');notes=dict(self.notes)
+            notes=dict(self.notes)
             self.work('reply',lambda:dialogue.respond(self.port,self.model,t,history,notes,context))
     def receive(self,generation,tag,data):
         if generation!=self.generation:return
-        self.busy=False
+        self.busy=False;self.go.setText('发送');self.record.setText('说话')
         if tag=='cloud_error':
             QMessageBox.warning(self,speech.LABEL,data+'\n没有自动重试。');return
-        if tag=='error':self.say('未完成 · '+data);return
+        if tag=='error':self.show_error(data);return
         if tag=='heard':self.text.setText(data);self.send();return
         if tag=='reply':
             self.history=(self.history+[[self.pending,data['text']]])[-5:];self.select_mood(data['mood']);self.say(data['text'])
             if self.text.text().strip()==self.pending:self.text.clear()
-            self.speak_line(data['text'])
+            self.speak_line(data['text'],reply=True)
         if tag=='cloud_voice':self.play(data)
     def play(self,data):
         with wave.open(io.BytesIO(data)) as w:self.pcm=w.readframes(w.getnframes())
@@ -1102,27 +1161,27 @@ class Desk(QWidget):
         self.audio=QAudioOutput(sound_format());self.audio.start(self.soundbuf)
         if self.audio.error()!=QAudio.NoError:
             self.audio.stop();self.audio=None;self.opening=0
-            self.say('本机音频输出不可用，请检查默认扬声器。')
+            if not self.pet:self.show_error('请检查默认扬声器。')
             if self.mail:self.mail.panel.sources.setText('播放失败，请检查 Windows 默认扬声器。')
     def stop(self):
         self.cancel_line()
         if self.mail:self.mail.silence()
-        self.generation+=1;self.opening=0
+        self.generation+=1;self.opening=0;self.direct_reply=None
         if self.audio:self.audio.stop();self.audio=None
         if self.mic:self.mic.stop();self.mic=None;self.record.setText('说话')
-        if self.busy:self.say('已停止接收本轮结果。')
+        self.go.setText('发送');self.record.setText('说话');self.feedback.hide()
         self.busy=False
     def toggle_mic(self):
         if self.mic:
-            self.mic.stop();self.mic=None;self.record.setText('说话');self.say('本机识别中…')
+            self.mic.stop();self.mic=None;self.record.setText('说话')
             b=io.BytesIO()
             with wave.open(b,'wb') as w:w.setparams((1,2,16000,0,'NONE',''));w.writeframes(bytes(self.recbuf.data())[:640000])
             self.work('heard',lambda:voice.listen(b.getvalue()));return
         self.stop();fmt=sound_format();dev=QAudioDeviceInfo.defaultInputDevice()
-        if not dev.isFormatSupported(fmt):self.say('需要支持 16 kHz 单声道的麦克风。');return
+        if not dev.isFormatSupported(fmt):self.show_error('需要支持 16 kHz 单声道的麦克风。');return
         self.recbuf=QBuffer();self.recbuf.open(QIODevice.WriteOnly);self.mic=QAudioInput(dev,fmt);self.mic.start(self.recbuf)
-        if self.mic.error()!=QAudio.NoError:self.stop();self.say('无法访问麦克风。');return
-        self.record.setText('说完');self.say('正在听，点说完发送，最多 20 秒。')
+        if self.mic.error()!=QAudio.NoError:self.stop();self.show_error('无法访问麦克风。');return
+        self.record.setText('● 说完发送 · 最长 20 秒')
     def deliver_followup(self,now):
         key,when,side=self.followup
         if now-when>2.25 or not self.pet or self.voice_dialog or self.talking() or not self.mail or self.mail.paused:
@@ -1253,6 +1312,8 @@ class Desk(QWidget):
     def closeEvent(self, event):
         if not self.pet and not self.exiting and self.isVisible() and not QApplication.closingDown():
             event.ignore();self.close_chat();return
+        if self.tray and not self.exiting and not QApplication.closingDown():
+            event.ignore();self.hide_to_tray();return
         self.bank.close()
         if self.mail:self.mail.close()
         self.set_lights(False)
@@ -1289,11 +1350,12 @@ def restore_session(owner):
     def visit(window,_):
         pid=c.c_ulong()
         user.GetWindowThreadProcessId(window,c.byref(pid))
-        if pid.value==owner and user.IsIconic(window):
+        if pid.value==owner:
             title=c.create_unicode_buffer(64)
             user.GetWindowTextW(window,title,len(title))
             if title.value.startswith('DeskMuse · '):
-                user.ShowWindowAsync(window,9)
+                if user.IsIconic(window):user.ShowWindowAsync(window,9)
+                else:user.PostMessageW(window,RESTORE_MESSAGE,0,0)
                 return False
         return True
     user.EnumWindows(visit,0)
@@ -1327,5 +1389,7 @@ if __name__ == '__main__':
     win.pet_mode(args.pet)
     if args.no_notices:win.inbox_button.hide()
     else:win.mail = Mailbox(win,live=True)
-    win.show()
+    app.setQuitOnLastWindowClosed(False)
+    win.quit_requested.connect(app.quit)
+    win.install_tray();win.show()
     sys.exit(app.exec_())
