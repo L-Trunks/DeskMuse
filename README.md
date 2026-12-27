@@ -1,6 +1,6 @@
 # DeskMuse
 
-[下载 Windows x64 便携版](https://github.com/L-Trunks/DeskMuse/releases/download/v1.0.0/DeskMuse-Windows-x64.zip) · [v1.0.0 发布说明与校验值](https://github.com/L-Trunks/DeskMuse/releases/tag/v1.0.0) · [代码许可](LICENSE) · [角色美术授权](ASSETS.md)
+[下载 Windows x64 便携版](https://github.com/L-Trunks/DeskMuse/releases/download/v1.1.0/DeskMuse-Windows-x64.zip) · [v1.1.0 发布说明与校验值](https://github.com/L-Trunks/DeskMuse/releases/tag/v1.1.0) · [代码许可](LICENSE) · [角色美术授权](ASSETS.md)
 
 Windows 透明桌宠。六位角色、十套造型，可以在全身、桌前和头像之间切换。鼠标停在角色身上会得到回应，打字时角色会移手敲键。可选接入聊天模型、微软在线语音、Windows 通知和天枢任务提醒。
 
@@ -66,7 +66,7 @@ Windows 透明桌宠。六位角色、十套造型，可以在全身、桌前和
 右键桌宠或点击聊天窗口顶部的 **设置**。更改 API、语音、人设后点「保存此页」。
 
 1. **对话 API**：选择协议，填服务器地址、模型 ID 和自己的 API Key。支持 OpenAI Chat Completions、Responses、Ollama Chat。可以使用兼容的第三方服务。未配置时默认尝试 `http://127.0.0.1:18081/v1`，不会替你启动模型。Ollama 常用地址为 `http://127.0.0.1:11434`。远程地址要求 HTTPS，不要把密钥拼在 URL 里。常用问候走内置回应，测试模型请问一个完整问题。
-2. **语音与音色**：公开版使用 `edge-tts` 接入微软 Edge 在线语音，可选普通话音色或仅文字。首次合成内置互动句时，会将该固定句子发到在线语音服务，之后按音色缓存。选择「仅文字」可停用语音。在线服务受网络及上游可用性影响；`edge-tts` 是第三方客户端，并非微软官方 SDK。
+2. **语音与音色**：公开版使用 `edge-tts` 接入微软 Edge 在线语音，可选普通话音色或仅文字。首次合成内置互动句时，会将该固定句子发到在线语音服务，之后按音色缓存。选择「仅文字」可停用语音。语音请求最多等待 90 秒，超时后保留文字。在线服务受网络及上游可用性影响；`edge-tts` 是第三方客户端，并非微软官方 SDK。
 3. **人设与台词**：填写希望被怎样称呼、用户资料、桌宠昵称和性格。用户资料全员共用；人设按角色区分，换装不改变同一角色的人设。支持 19 种场景，可手写、用「本地灵感」组合或用配置的模型生成草稿。变量 `{称呼}` 指用户，`{我}` 指桌宠。专属台词可单独配音，或在语音页审阅清单后批量补齐；未配音的专属句子只显示文字。
 4. **记忆卡**：仅保存主动填写的偏好。默认回环聊天可以使用记忆卡；自行配置的对话接口不直接附带记忆卡。在线对话发送前会显示目的地、将发送的人设和上下文范围，请核对后确认，服务商可能计费。
 
@@ -131,16 +131,16 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /LD notice_win.cpp /Fo:native-out\not
 
 退出程序后用重新构建的同名 DLL 替换项目根目录中的对应文件。依赖版本、许可和上游源码入口见 [第三方组件说明](THIRD_PARTY.md)。
 
-## v1.0.0 下载与校验
+## v1.1.0 下载与校验
 
-普通用户选 `DeskMuse-Windows-x64.zip`，开发者选 `DeskMuse-source-v1.0.0.zip`。两个文件的 SHA-256 收录在 `SHA256SUMS.txt`。GitHub 自动生成的源码压缩包封装方式不同，请不要用手工发布的源码包校验值核对它。
+普通用户选 [Windows x64 便携版](https://github.com/L-Trunks/DeskMuse/releases/download/v1.1.0/DeskMuse-Windows-x64.zip)，开发者选 [v1.1.0 源码包](https://github.com/L-Trunks/DeskMuse/releases/download/v1.1.0/DeskMuse-source-v1.1.0.zip)。两个文件的 SHA-256 收录在 [SHA256SUMS.txt](https://github.com/L-Trunks/DeskMuse/releases/download/v1.1.0/SHA256SUMS.txt)。GitHub 自动生成的源码压缩包封装方式不同，请不要用手工发布的源码包校验值核对它。
 
 ```powershell
 Get-FileHash .\DeskMuse-Windows-x64.zip -Algorithm SHA256
-Get-FileHash .\DeskMuse-source-v1.0.0.zip -Algorithm SHA256
+Get-FileHash .\DeskMuse-source-v1.1.0.zip -Algorithm SHA256
 ```
 
-**安全提示**：首发便携版没有代码签名。校验失败、来源可疑或系统提示风险时请停止运行，改为检查源码和构建过程。不要将个人 API Key、用户资料、通知截图或带有登录信息的链接提交到仓库或问题反馈中。
+**安全提示**：本版便携包没有代码签名。校验失败、来源可疑或系统提示风险时请停止运行，改为检查源码和构建过程。不要将个人 API Key、用户资料、通知截图或带有登录信息的链接提交到仓库或问题反馈中。
 
 ## 许可
 

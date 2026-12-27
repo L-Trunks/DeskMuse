@@ -107,8 +107,10 @@ class Bank(QObject):
             try:
                 if self.provider.SENSITIVE.search(text):raise ValueError()
                 audio=self.provider.synthesize(text,ref);voice.check_recording(audio);error=''
-            except Exception:
+            except Exception as exc:
                 audio=None;error='配音失败，请检查网络或音色权限'
+                if isinstance(exc,RuntimeError) and str(exc)==getattr(self.provider,'TIMEOUT_MESSAGE',None):
+                    error=self.provider.TIMEOUT_MESSAGE
             try:self.ready.emit(ref,text,audio,error)
             except RuntimeError:pass
         threading.Thread(target=run,name='InteractionSpeech',daemon=True).start()

@@ -62,6 +62,10 @@ def main():
     (licenses/'components.txt').write_text('\n'.join(sorted(versions))+'\n',encoding='utf8')
     for file in ('README.md','preview.png','THIRD_PARTY.md','LICENSE','ASSETS.md'):
         if (ROOT/file).is_file():shutil.copyfile(ROOT/file,bundle/file)
+    (bundle/'media').mkdir()
+    for name in ('typing','touch','follow','actions','wardrobe','notifications','voice'):
+        demo=Path('media')/(name+'.gif')
+        shutil.copyfile(ROOT/demo,bundle/demo)
     archive=out/'DeskMuse-Windows-x64.zip'
     with ZipFile(archive,'x',ZIP_DEFLATED,compresslevel=6) as z:
         for f in sorted(bundle.rglob('*')):

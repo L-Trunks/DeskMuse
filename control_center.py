@@ -184,7 +184,8 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
         if self.prefix_job!=(ref,text):return
         self.prefix_job=None;self.pack.setText(self.w.bank.title())
         if ref==self.speech.selected() and text==self.w.identity().prefix():
-            self.status.setText('称呼已配音' if audio and not error and not self.w.bank.needs_prefix() else '称呼配音失败，请重试')
+            ready=audio and not error and not self.w.bank.needs_prefix()
+            self.status.setText('称呼已配音' if ready else '称呼配音超时，请重试' if '超时' in error else '称呼配音失败，请重试')
 
     def saved(self):
         self.status.setText('已保存当前页');self.status.show()

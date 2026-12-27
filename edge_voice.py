@@ -5,6 +5,8 @@ from PyQt5.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPu
 from notices import SENSITIVE
 
 LABEL='微软 Edge 在线语音'
+AUDIO_TIMEOUT=90
+TIMEOUT_MESSAGE='微软在线语音请求超时，已保留文字。'
 VOICES={'zh-CN-XiaoxiaoNeural':'晓晓 · 普通话','zh-CN-YunxiNeural':'云希 · 普通话','zh-CN-XiaoyiNeural':'晓伊 · 普通话'}
 
 
@@ -49,11 +51,12 @@ def synthesize(text,ref):
     except ImportError:raise RuntimeError('请在当前环境安装 edge-tts 和 av，然后重试。') from None
     async def fetch():
         raw=bytearray()
-        async for event in edge_tts.Communicate(text.strip(),ref).stream():
+        async for event in edge_tts.Communicate(text.strip(),ref,receive_timeout=AUDIO_TIMEOUT).stream():
             if event['type']=='audio':raw.extend(event['data'])
             if len(raw)>2500000:raise ValueError('音频过长')
         return raw
-    try:return decode(asyncio.run(asyncio.wait_for(fetch(),timeout=25)))
+    try:return decode(asyncio.run(asyncio.wait_for(fetch(),timeout=AUDIO_TIMEOUT)))
+    except asyncio.TimeoutError:raise RuntimeError(TIMEOUT_MESSAGE) from None
     except Exception:raise RuntimeError('微软在线语音不可用，已保留文字。') from None
 
 

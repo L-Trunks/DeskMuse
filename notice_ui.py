@@ -174,7 +174,7 @@ class Bubble(QWidget):
         now=time.monotonic()
         if self.visible_rows and self.visible_rows[-1].kind=='gesture':
             owner=self.mail.owner
-            if self.waiting and now-self.start>35:self.voice_status('合成超时，请稍后再试')
+            if self.waiting and now-self.start>speech.AUDIO_TIMEOUT+30:self.voice_status('合成超时，请稍后再试')
             if self.waiting or (owner.audio is not None and owner.audio is owner.reaction_audio):
                 self.until=max(self.until,now+3.5)
         if not self.mail.can_show() or (not self.hovered and now>=self.until):return self.dismiss()

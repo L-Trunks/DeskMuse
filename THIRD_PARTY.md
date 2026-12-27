@@ -1,8 +1,8 @@
-# DeskMuse v1.0.0 · 第三方组件
+# DeskMuse v1.1.0 · 第三方组件
 
 本文件说明依赖的来源和许可，不替代项目代码或角色素材的授权。便携包中的 `licenses/components.txt` 记录打包环境的版本，`licenses/` 保留各发行包提供的许可和声明。部分仅用于构建的工具并未随应用运行。
 
-| 组件 | 首发构建版本 | 许可与来源 |
+| 组件 | 本次构建版本 | 许可与来源 |
 | --- | --- | --- |
 | CPython | 3.11.5 | [PSF 许可与源码](https://www.python.org/downloads/release/python-3115/) |
 | PyQt5 | 5.15.11 | [Riverbank](https://www.riverbankcomputing.com/software/pyqt/intro) · 使用 GPL v3 版本；[对应版本源码](https://pypi.org/project/PyQt5/5.15.11/#files) |
