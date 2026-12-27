@@ -1,5 +1,7 @@
 # DeskMuse
 
+[下载 Windows x64 便携版](https://github.com/L-Trunks/DeskMuse/releases/download/v1.0.0/DeskMuse-Windows-x64.zip) · [v1.0.0 发布说明与校验值](https://github.com/L-Trunks/DeskMuse/releases/tag/v1.0.0) · [代码许可](LICENSE) · [角色美术授权](ASSETS.md)
+
 Windows 透明桌宠。六位角色、十套造型，可以在全身、桌前和头像之间切换。鼠标停在角色身上会得到回应，打字时角色会移手敲键。可选接入聊天模型、微软在线语音、Windows 通知和天枢任务提醒。
 
 **不填 API Key 也能玩。** 普通互动、内置短句和换装不依赖聊天模型。不需要 Blender、独立显卡或本地语音合成服务。角色主要使用正面插画、有限角度的正交网格和分层动画，并非完整的 360° 模型。
@@ -10,7 +12,7 @@ Windows 透明桌宠。六位角色、十套造型，可以在全身、桌前和
 
 推荐 Windows 11 x64。下载时看清文件类型：
 
-- **便携版**：如果 Releases 提供 `DeskMuse-Windows-x64.zip`，请把整个压缩包解压到独立文件夹，再双击 `DeskMuse.exe`。不要只复制 exe，旁边的 `_internal` 包含运行库、贴图和动画。无需安装 Python 或编译。升级时先右键退出旧版，再解压到新目录。
+- **便携版**：下载 `DeskMuse-Windows-x64.zip`，请把整个压缩包解压到独立文件夹，再双击 `DeskMuse.exe`。不要只复制 exe，旁边的 `_internal` 包含运行库、贴图和动画。无需安装 Python 或编译。升级时先右键退出旧版，再解压到新目录。
 - **源码版**：GitHub 的 `Source code (zip)` 不含 Python 运行环境。按下文安装依赖后双击 `Start.cmd`，或使用命令行启动。
 
 默认会启用键鼠联动，并尝试读取已授权的系统通知。**桌前键帽会公开显示实时按键位置**，共享屏幕或输入敏感信息时请暂停联动。要从第一次运行就禁用联动和通知，可在解压目录打开 PowerShell：
@@ -96,3 +98,9 @@ Get-FileHash .\DeskMuse-source-v1.0.0.zip -Algorithm SHA256
 ```
 
 **安全提示**：首发便携版没有代码签名。校验失败、来源可疑或系统提示风险时请停止运行，改为检查源码和构建过程。不要将个人 API Key、用户资料、通知截图或带有登录信息的链接提交到仓库或问题反馈中。
+
+## 许可
+
+- **程序代码**：以 [GNU GPL v3（GPL-3.0-only）](LICENSE) 发布，包含本项目的 Python、Rust、C++ 和构建脚本。允许依照该许可证使用、修改和再分发；分发二进制版本时请同时履行提供对应源码等义务。本项目按现状提供，不附带任何担保。
+- **角色美术**：独立授权，允许随项目及其修改版使用和分发，不额外授予独立商业使用权。详见 [角色美术使用说明](ASSETS.md)。
+- **第三方依赖**：沿用各自许可，见 [第三方组件说明](THIRD_PARTY.md)。
