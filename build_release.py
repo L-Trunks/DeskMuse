@@ -28,6 +28,8 @@ def main():
             '--name', 'DeskMuse', '--noupx', '--log-level', 'WARN',
             '--distpath', str(out/'dist'), '--workpath', str(out/'work'), '--specpath', str(out),
             '--paths', str(ROOT), '--exclude-module', 'faster_whisper', '--exclude-module', 'numpy',
+            # IShellLink.GetPath imports this at runtime when returning WIN32_FIND_DATA.
+            '--hidden-import', 'win32timezone',
             '--hidden-import', 'win32cred', '--collect-submodules', 'av', '--collect-data', 'edge_tts']
     for asset in ('art','voice.py','spatial.dll','notice_win.dll'):
         args += ['--add-data', str(ROOT/asset)+';'+('art' if asset=='art' else '.')]
