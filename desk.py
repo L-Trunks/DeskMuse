@@ -243,7 +243,9 @@ class Desk(QWidget):
     def select_mood(self,mood):
         self.mood=mood;self.mood_start=time.monotonic()
         self.mood_end=self.mood_start+(.57 if mood=='眨眼' else 3.5)
-        self.badge.setText(f"{self.identity().alias or self.actor.info['name']}  /  {self.actor.info['look']}")
+        name=self.identity().alias or self.actor.info['name']
+        self.badge.setText(f"{name}  /  {self.actor.info['look']}")
+        if self.tray:self.tray.setToolTip('DeskMuse · '+name)
 
     def choose(self, index):
         info = WARDROBE[index]
@@ -1002,7 +1004,7 @@ class Desk(QWidget):
         p.fillRect(icon.rect(),QColor('#452c45'))
         portrait=QPixmap(str(ART/'poses'/self.actor.info['id']/'10.png'))
         box=self.puppet.portrait_box();p.scale(96/88,96/88);p.drawPixmap(box,portrait,QRectF(portrait.rect()));p.end()
-        self.tray.setIcon(QIcon(icon));self.tray.setToolTip('DeskMuse · '+self.actor.info['name'])
+        self.tray.setIcon(QIcon(icon));self.tray.setToolTip('DeskMuse · '+(self.identity().alias or self.actor.info['name']))
 
     def install_tray(self):
         if self.tray:return

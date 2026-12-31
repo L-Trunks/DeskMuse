@@ -233,7 +233,16 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
             btn.clicked.connect(lambda checked=False,i=index:self.try_on(i));grid.addWidget(btn,index//5,index%5);self.outfits.append(btn)
         self.update_outfit();rack.addStretch()
         v=QVBoxLayout(tab);v.setContentsMargins(0,10,0,0);v.setSpacing(5)
-        v.addWidget(label('更改后立即生效','muted'))
+        if sys.platform=='win32':
+            import login_start
+            self.login=QCheckBox('登录 Windows 后自动启动桌宠')
+            self.login.setToolTip('仅当前账户，自动以桌前形态启动。移动文件夹后请重新勾选。')
+            v.addWidget(self.login)
+            try:self.login.setChecked(login_start.enabled())
+            except Exception:
+                self.login.setEnabled(False);self.login.setText('请在 Windows 启动文件夹检查已有的 DeskMuse.lnk')
+            self.login.clicked.connect(self.set_login)
+        else:v.addWidget(label('更改后立即生效','muted'))
         def combo(title,items,chosen,fn):
             v.addWidget(label(title,'source'));b=QComboBox();b.setMinimumHeight(38)
             for k,t in items:b.addItem(t,k)
@@ -266,6 +275,15 @@ QLabel#saved {padding:8px;color:#2b6651;background:#e1efe6;border-radius:8px}
             if not w.pet:w.close_chat()
             w.to_corner();self.accept()
         v.addWidget(button('停靠右下角',park));v.addStretch();return page
+
+    def set_login(self,enabled):
+        import login_start
+        try:login_start.set_enabled(enabled)
+        except Exception:
+            self.login.setChecked(not enabled)
+            self.status.setText('未能更改登录启动项，请检查 Windows 启动文件夹。')
+        else:self.status.setText('已开启登录启动' if enabled else '已关闭登录启动')
+        self.status.show()
 
     def notifications(self):
         page,v=self.section('消息通知');w=self.w;m=w.mail

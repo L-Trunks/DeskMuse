@@ -63,7 +63,7 @@ def main():
     for file in ('README.md','preview.png','THIRD_PARTY.md','LICENSE','ASSETS.md'):
         if (ROOT/file).is_file():shutil.copyfile(ROOT/file,bundle/file)
     (bundle/'media').mkdir()
-    for name in ('typing','touch','follow','actions','wardrobe','notifications','voice'):
+    for name in ('typing','touch','follow','actions','wardrobe','notifications','voice','routine'):
         demo=Path('media')/(name+'.gif')
         shutil.copyfile(ROOT/demo,bundle/demo)
     archive=out/'DeskMuse-Windows-x64.zip'
