@@ -9,7 +9,7 @@ from hands import Table, elbow as solve_elbow
 from mesh3d import Surface
 from faces import Face
 from PyQt5.QtCore import QPointF, QRectF, Qt
-from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt5.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 
 VIEWS = {'full': ('全身', 150, 250), 'work': ('桌前工作', 220, 220), 'head': ('头像', 88, 88)}
 POSES = {0: '站好', 1: '转身', 2: '散步', 4: '小跑', 5: '捧脸', 6: '伸懒腰', 7: '打盹', 8: '坐一会儿', 12: '读书', 13: '喝茶', 14: '挥手', 15: '思考', 16: '看电视', 17: '躺下睡觉', 18: '吃饭', 19: '玩掌机', 20: '熬夜托腮'}
@@ -75,6 +75,10 @@ class Rig:
     recoil_speed: float = 0
     cloth: float = 0
     velocity: float = 0
+    walk_cycle: float = 124.  # Two planted steps in 150 x 250 artwork coordinates.
+    path_offset: float | None = None
+    pivot: float = 0.
+    walk_period = 1.10
 
     def blend_pose(self, slot, t):
         if slot != self.previous:
@@ -159,9 +163,9 @@ class Rig:
         self.pitch = smooth(self.pitch, vertical*(1-f.down)+f.down, 6)
         self.walking = smooth(self.walking, float(distance > 0), 20)
         if distance:
-            self.stride = (self.stride + distance*tau/(268 if self.running else 168)) % tau
+            self.stride = (self.stride + distance*tau/(268 if self.running else self.walk_cycle)) % tau
         elif self.manual in (2,4) or f.zone in ('leg','feet'):
-            self.stride = (self.stride + dt*tau/(.59 if self.manual==4 else .94)) % tau
+            self.stride = (self.stride + dt*tau/(.59 if self.manual==4 else self.walk_period)) % tau
         self.dropped = smooth(self.dropped, float(f.icon == 'drag'), 14)
         self.reach = smooth(self.reach, f.opacity if f.icon in ('wheel', 'click') else 0, 12)
         self.nod = smooth(self.nod, f.down, 10)
@@ -253,6 +257,7 @@ class Puppet:
                       ((0,self.points['0']), (9,self.work['eyes']), (10,self.points['10']))}
         self.grids = {}
         self.sheets = {}
+        self.garden = None
 
     def gait(self, run, phase):
         if run not in self.sheets:
@@ -647,13 +652,62 @@ class Puppet:
                 p.restore()
         p.restore()
 
+    def paint_garden(self, p, offset):
+        if self.garden is None:
+            self.garden = QImage(str(ART.parent/'movement'/'garden.png'))
+        if self.garden.isNull():
+            return
+        # The mask belongs to the scenery only; never punch holes in the character or desktop.
+        patch = QImage(300, 162, QImage.Format_ARGB32_Premultiplied)
+        patch.fill(Qt.transparent)
+        brush = QPainter(patch)
+        span = self.garden.width() - patch.width()
+        start = max(0, min(span, round(span/2 + 2*offset)))
+        brush.drawImage(0, 0, self.garden, start, 0, patch.width(), patch.height())
+        fade = QLinearGradient(0, 0, 300, 0)
+        for x, a in ((0,0), (.14,255), (.86,255), (1,0)):
+            fade.setColorAt(x, QColor(0,0,0,a))
+        brush.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        brush.fillRect(patch.rect(), fade)
+        brush.end()
+        p.drawImage(QRectF(0,168,150,81), patch)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(76,51,43,48))
+        p.drawEllipse(QPointF(75,237), 42, 3.5)
+
     def paint(self, p, view, slot, t, rig, f, gaze, vertical, opening, lights=None, now=0, hands=None):
         _,width,height = VIEWS[view]
         if view == 'full' and slot in (2, 4):
             p.save()
-            p.translate(75,125)
-            p.scale(rig.facing,1)
-            p.drawImage(QRectF(-75,-125,150,250),self.gait(slot==4,rig.stride/tau))
+            garden = slot == 2 and rig.path_offset is not None and not f.zone
+            if garden:
+                self.paint_garden(p, rig.path_offset)
+            turn = rig.pivot if garden else 0.
+            if turn:
+                # Blend on a transparent layer: additive mixing must not brighten the path.
+                layer = QImage(300, 500, QImage.Format_ARGB32_Premultiplied)
+                layer.fill(Qt.transparent)
+                actor = QPainter(layer)
+                actor.scale(2,2)
+                actor.setRenderHint(QPainter.SmoothPixmapTransform)
+                actor.setCompositionMode(QPainter.CompositionMode_Plus)
+            else:
+                actor = p
+            if turn < 1:
+                actor.save()
+                actor.translate(75,125)
+                actor.scale(rig.facing,1)
+                actor.setOpacity(1-turn)
+                actor.drawImage(QRectF(-75,-125,150,250),self.gait(slot==4,rig.stride/tau))
+                actor.restore()
+            if turn:
+                back = self.render(1,rig,t,f,0,0,0,250)
+                h = (217 if self.info['id']=='05' else 226) + 2*turn
+                w = min(144, h*back.width()/back.height())
+                actor.setOpacity(turn)
+                actor.drawImage(QRectF(75-w/2,239-h,w,h),back)
+                actor.end()
+                p.drawImage(QRectF(0,0,150,250),layer)
             p.restore()
             rig.blend_pose(slot,t)
             return

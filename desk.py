@@ -297,27 +297,49 @@ class Desk(QWidget):
         return round(width*height/248), round(base*height/248)
 
     def finish_stroll(self):
+        self.rig.path_offset = None
+        self.rig.pivot = 0.
         if self.stroll_home is not None:
             self.move(bounded(self.work_area(self.stroll_home),self.size(),self.stroll_home))
             self.stroll_home=None
 
-    def stroll(self,now):
-        c=self.companion
-        if self.view!='full' or c.stroll_start is None or self.drag is not None:
-            self.finish_stroll();return 0
+    def stroll(self, now):
+        c, rig = self.companion, self.rig
+        rig.walk_cycle = 86. if self.actor.info['id'] in ('05', '06', '09', '15') else 124.
+        if self.view != 'full' or self.drag is not None or self.destination is not None:
+            self.finish_stroll()
+            return 0
+        if c.stroll_start is None:
+            self.finish_stroll()
+            if rig.manual == 2 and now < rig.until:
+                # In the pose picker the window is stationary, so move the path instead.
+                rig.path_offset = (now - rig.until + 1.3) * rig.walk_cycle / rig.walk_period
+            return 0
         if self.stroll_home is None:
-            self.stroll_home=self.pos()
-            area=self.work_area();left=area.left()-self.x();right=area.right()+1-self.width()-self.x()
-            reach=min(260,round(self.width()*1.65))
-            self.stroll_span=min(reach,right) if right>=-left else max(-reach,left)
-        u=min(1.,max(0.,(now-c.stroll_start)/(c.until-c.stroll_start)))
-        x=self.stroll_home.x()+round(self.stroll_span*math.sin(math.pi*u)**2)
-        dx=x-self.x()
-        self.rig.running=False
-        if dx:
-            self.rig.facing=1 if dx>0 else -1
+            self.stroll_home = self.pos()
+            area = self.work_area()
+            left = self.x() - area.left()
+            right = area.right() + 1 - self.width() - self.x()
+            reach = min(max(left, right), round(2 * rig.walk_cycle * self.width() / 150))
+            self.stroll_span = reach if right >= left else -reach
+            rig.manual = 0
+            rig.stride = math.tau * .27  # Pass the support foot before turning, not mid-split.
+        # Ease only the first and last fraction of a step. Hold the feet still at the turn.
+        u = min(1., max(0., (now - c.stroll_start) / max(.01, c.until - c.stroll_start)))
+        progress = min(1., min(u, 1-u) / .448)
+        ramp = .105
+        edge = min(progress, 1-progress)
+        travel = (edge*edge/(2*ramp) if edge < ramp else edge-ramp/2) / (1-ramp)
+        offset = round(self.stroll_span * (travel if progress < .5 else 1-travel))
+        x = self.stroll_home.x() + offset
+        distance = abs(x-self.x()) * 150 / self.width()
+        rig.running = False
+        rig.facing = (1 if self.stroll_span >= 0 else -1) * (1 if u < .5 else -1)
+        rig.path_offset = (offset - self.stroll_span/2) * 150 / self.width()
+        rig.pivot = min(1., max(0., (.052 - abs(u-.5)) / .019))
+        if distance:
             self.move(x,self.stroll_home.y())
-        return abs(dx)*248/self.pet_height
+        return distance
 
     def set_view(self, view, automatic=False):
         if view not in VIEWS:
